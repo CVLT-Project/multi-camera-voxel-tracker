@@ -3,8 +3,8 @@
   "profile_id": "VLT-CAM-1",
   "status": "selected design targets; hardware measurements pending",
   "hardware": {
-    "camera_model": null,
-    "node_platform": "Raspberry Pi 3",
+    "camera_model": "Raspberry Pi Camera Module v2.1 (Sony IMX219, rolling shutter)",
+    "node_platform": "Raspberry Pi 3 Model B+",
     "camera_nodes": 3,
     "interface": "MIPI CSI compatible with the Pi 3"
   },
@@ -46,12 +46,13 @@
     "placement_lead_ms": 5,
     "observation_max_age_ms": 25,
     "exposure_skew_max_ms": 20,
-    "prediction_horizon_max_ms": 30,
+    "prediction_horizon_max_ms": 45,
     "target_transport_max_age_ms": 5,
-    "target_source_max_age_at_use_ms": 30,
-    "target_expiry_after_placement_ms": 1,
+    "target_source_max_age_at_use_ms": 45,
+    "target_expiry_after_placement_ms": 12,
+    "target_expiry_policy": "min(t_place + fusion_period + global_granularity, oldest_source + prediction_horizon); exclusive",
     "sync_status_max_age_ms": 100,
-    "clock_status_period_ms": 50,
+    "clock_status_period_ms": 20,
     "global_granularity_ms": 2,
     "future_timestamp_tolerance_ms": 2,
     "pairwise_clock_offset_max_ms": 1,
@@ -59,16 +60,17 @@
     "galvo_interpolation_period_ms": 0.5
   },
   "tracking_budget_ms": {
+    "capture_wait_including_jitter": 13,
     "capture_readout": 6,
     "detection": 4,
     "camera_to_control": 1,
     "fusion_wait": 11,
     "fusion_prediction": 1,
     "control_to_galvo": 1,
-    "output_and_dac": 2,
-    "mirror_settling": 1,
-    "reserve": 3,
-    "total": 30
+    "galvo_reception": 3,
+    "output_and_mirror_settling": 1,
+    "reserve": 4,
+    "total": 45
   },
   "accuracy_budget_mm": {
     "perception_including_detection_calibration_triangulation": 10,
@@ -88,7 +90,11 @@
     "minimum_planes": 2,
     "startup_total_max_s": 10,
     "reprojection_error_max_px": 0.5,
-    "pose_check_period_ms": 1000,
+    "pose_check_period_ms": 800,
+    "pose_check_max_exposure_gap_ms": 900,
+    "pose_check_cpu_wcet_ms": 40,
+    "pose_invalidation_handoff_max_ms": 13,
+    "pose_check_allocation_status": "M4 local design target; 900+6+40+13+25+11=995 ms; not measured; invalidation protocol needs receiver review",
     "pose_change_limit_px": 2,
     "camera_positions_mm": [
       [
@@ -114,7 +120,7 @@
     ],
     "calibration_announcement_period_ms": 500,
     "model": "pinhole with k1,k2,p1,p2,k3 distortion; image mode fixed",
-    "scan_point_dwell_max_ms": 500,
+    "scan_point_dwell_max_ms": 250,
     "arming_point_dwell_max_ms": 250
   },
   "wire": {
@@ -136,17 +142,34 @@
   },
   "periodic_actions": [
     {
-      "name": "capture",
+      "name": "camera_action",
       "period_min_ms": 8.333333333,
       "period_max_ms": 13,
-      "cpu_wcet_ms": 1,
-      "device_delivery_budget_ms": 6
+      "cpu_wcet_ms": 4,
+      "device_delivery_budget_ms": 6,
+      "scope": "frame callback, detection, row correction, serialization/send, mirror enqueue and trace together; no separate capture CPU budget"
     },
     {
-      "name": "detection",
-      "period_min_ms": 8.333333333,
-      "period_max_ms": 13,
-      "cpu_wcet_ms": 4
+      "name": "pose_check",
+      "period_min_ms": 800,
+      "period_max_ms": 900,
+      "cpu_wcet_ms": 40,
+      "handoff_max_ms": 13,
+      "scope": "checked-exposure gap; selected M4 target, pending target qualification"
+    },
+    {
+      "name": "calibration_announcement",
+      "period_min_ms": 480,
+      "period_max_ms": 500,
+      "cpu_wcet_ms": 0.25,
+      "scope": "included in camera_action if invoked in its process; not an additive budget"
+    },
+    {
+      "name": "clock_status_helper",
+      "period_min_ms": 18,
+      "period_max_ms": 20,
+      "cpu_wcet_ms": 1,
+      "scope": "M4 helper-process target"
     },
     {
       "name": "fusion",
@@ -169,14 +192,15 @@
       "cpu_wcet_ms": 0.5
     },
     {
-      "name": "monitor_enqueue",
-      "period_min_ms": 190,
-      "period_max_ms": 210,
-      "cpu_wcet_ms": 0.5
+      "name": "monitor_snapshot",
+      "period_min_ms": 50,
+      "period_max_ms": 100,
+      "cpu_wcet_ms": 0.5,
+      "scope": "separate M4 telemetry worker; critical mirror enqueue charged to camera_action"
     },
     {
       "name": "monitor_image_encoding",
-      "period_min_ms": 190,
+      "period_min_ms": 200,
       "period_max_ms": 210,
       "cpu_wcet_ms": 10
     }
