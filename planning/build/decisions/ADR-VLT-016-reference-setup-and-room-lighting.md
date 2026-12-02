@@ -1,99 +1,84 @@
-# ADR-VLT-016 — Reference installation and normal room lighting
+# ADR-VLT-016 - Compact reference installation and ordinary room lighting
 
-- **Status:** accepted · 2026-11-19 · decided by the team at Gate 2 (M3 consistency review; OQ-3 and OQ-7 resolved with it); proposed 2026-11-12 as M3 groundwork from the camera-team review. Construction and measurements pending.
+- **Status:** amended 2026-12-02 at the user's request for a submission-ready compact design. The original 2026-11-19 Gate 2 decision remains historical; physical installation and qualification are pending.
+- **Revision:** 2
 - **Feature:** VLT
-- **Would resolve (if accepted):** OQ-3, OQ-7 (colour/background choice). The operating envelope (release 100 … 300 mm, ≤ 1000 mm/s, ≤ 4000 mm/s², ordinary room lighting) is no longer part of this proposal: it is a requirement in NF-VLT-1 since 2026-11-12, and the values below match it. Camera model/driver binding and optical/timing verification remain pending; numerical settings and error budget are selected by ADR-VLT-020/021/022.
+- **Amendment:** ADR-VLT-025; concept version 0.2; profile VLT-CAM-2.
 
 ## Context
 
-There is no physical installation yet. The user asked for its definition, keeping the camera model open, and specified ordinary room lighting without deliberately dark or over-bright conditions. The dimensions and materials below are design choices, not measurements of existing hardware. Camera-dependent settings must not be guessed.
+The requested maximum camera distance is 750 mm from each lens optical centre to the centre of the resting ball. It is not a cube-edge distance. A 750 mm cube is retained as the selected enclosure geometry. Three cameras and Raspberry Pi 3 Model B+ nodes remain. No construction or measured optical/timing pass is claimed.
 
 ## Decision
 
 ### Volume, frame and motion
 
-| Item | Reference value |
+| Item | Selected reference value |
 | --- | --- |
-| Cube | Clear inner volume 800 × 800 × 800 mm; origin (0, 0, 0), x/y along the floor, z up |
-| Installation space | Reserve approximately 3 × 3 m of floor area and at least 2.3 m clear height; cube floor on a low base, at most 100 mm above the room floor |
-| Frame | Rigid and braced, matte surfaces; supports outside the clear volume and camera sight lines |
-| Ball | Rigid, matte white sphere, nominal diameter 50 mm; measure the delivered diameter for `ball_radius_mm` |
-| Rest centre | Nominal (400, 400, 300) mm; measure the installed centre by hand for `rest_position_mm` (F-VLT-7) |
-| Suspension | Thin matte dark thread; pivot (400, 400, 1300) mm; pivot-to-ball-centre distance 1000 mm, so the actual thread is shorter by the attachment offset |
-| Suspension support | Separate rigid bridge above the cube; cross-member along y at x = 400 mm, at most 40 mm wide in x near z = 1300 mm, outside the overhead sight bundle over the swing envelope |
-| Starting deflection | More than 100 mm and at most 300 mm horizontally from rest, any horizontal direction; release without pushing |
-| Motion envelope | Speed ≤ 1000 mm/s and acceleration magnitude ≤ 4000 mm/s²; no intentional impacts or sudden hand-driven motions in acceptance runs |
-
-The reference pendulum's centre stays within approximately x/y = 100…700 mm and z = 300…346.1 mm; a 25 mm radius leaves clearance to all faces. An ideal 1 m pendulum released from a 300 mm horizontal deflection reaches about 0.951 m/s. This is a geometric/design sanity check, not measured compliance. Measure the actual motion. Prediction and plausibility checks remain generic, without a pendulum assumption (ADR-VLT-011).
+| Cube | 750 x 750 x 750 mm; origin at a floor corner; x/y along the floor; z up |
+| Rest centre | (375, 375, 300) mm; measure actual position independently |
+| Suspension | Pivot (375, 375, 1300) mm; pivot-to-ball-centre length 1000 mm |
+| Ball and movement | Matte white 50 mm sphere; 100-300 mm horizontal release, any azimuth; speed <=1000 mm/s, acceleration <=4000 mm/s^2 |
+| Centre envelope | x/y 75-675 mm; z 300-346.1 mm; include the 25 mm ball radius in view/clearance checks |
+| Structure | Grey base and far walls x=750 and y=750. Front faces, front corner and camera sight bundles remain open; no front-corner post in Camera2's diagonal view. Rigid suspension bridge at z=1300 is above all camera-to-ball rays |
+| Space | Camera/cube footprint about 1.06 x 1.06 m excluding stand feet; reserve about 2.5 x 2.5 m and 2.2 m clear room height for the complete galvo installation; base <=100 mm above floor |
 
 ### Camera mounting
 
-All three cameras aim at (400, 400, 400) mm. Coordinates are nominal optical centres in cube mm; the camera model remains OQ-1.
+All cameras aim at (375, 375, 323) mm. All image-up reference vectors are world +z, projected perpendicular to the optical axis.
 
-| Camera ID | Position (x, y, z), mm | View |
-| --- | --- | --- |
-| 0 | (-1200, 400, 1000) | Elevated view from the open x side |
-| 1 | (400, -1200, 1000) | Elevated view from the open y side |
-| 2 | (700, 400, 2000) | Downward, offset 300 mm in x from the suspension axis |
+| Camera | Optical centre, mm | Distance to resting centre, mm | View |
+| --- | --- | --- | --- |
+| 0 | (-305, 375, 590) | 739.26 | Elevated open-side view |
+| 1 | (375, -305, 590) | 739.26 | Elevated open-side view |
+| 2 | (-53, -53, 724) | 739.02 | Diagonal front view from above |
 
-The offset overhead view deliberately refines the original ideal of three exactly perpendicular optical axes: a camera directly over the ball would look through its suspension. Ideal full-cube field-of-view bounds are about 37.1° × 38.5° for cameras 0/1 and 39.3° × 38.0° for camera 2. Reserve at least 45° in both image directions after crop, with the whole cube and markers in frame. This constrains the later lens/mode choice; it does not assert that an unknown module meets it. Mounts allow distance/aim adjustment, followed by recalibration and visibility checks. Secure cables outside the viewing volume.
+Nominal distances are about 740 mm, leaving installation tolerance below the 750 mm maximum. Acceptance measures each distance plus its uncertainty <=750 mm. Cameras cover the complete ball envelope, not every cube corner. Marker visibility and every scan/check/reference point are separate obligations.
 
-At the suspension cross-member height the nominal overhead sight bundle to the ball stays at x ≥ approximately 435 mm over the reference swing, whereas the specified member ends at x = 420 mm. This ideal-geometry check includes the 25 mm ball radius. Check the actual bracket, support thickness and visibility over the whole swing after mounting; looking clear at rest alone is insufficient.
+The selected Camera Module 3 Wide / IMX708 uses rolling shutter. Sensor mode 1536x864, 10 bit, native crop (768,432)/3072x1728, 2x2 binning; output 640x360. Nominal 2.75 mm optics and 1.4 um sensor pitch give a pinhole audit FOV about 76.05 x 47.49 degrees. The often quoted 79 x 48 degrees is only an approximate crop-derived optical estimate, never a measured mode guarantee. Lens distortion, focus, delivered mode and actual FOV require qualification.
 
-Hands leave the volume after release. Incidental occluders in normal runs are the thin thread and small frame/support silhouettes. Deliberate camera/ball covering remains a fault test, not a normal operating condition.
+The nominal audit needs about 52.79 x 28.87 degrees for Cameras0/1 and 52.57 x 40.99 degrees for Camera2. It includes the whole sphere and leaves 10% of image width/height unused. Minimum nominal ball diameter is 20.4 px, above the 14 px target. These are geometric calculations only. Actual support occlusions, contrast, calibration and per-pair 3D error remain bench tests.
 
 ### Background and lighting
 
-- Matte medium-grey panels cover the floor z = 0 and far walls x = 800 and y = 800, each 800 × 800 mm. Use neutral grey, approximately RAL 7037 as a colour reference, with a non-glossy finish. Keep x = 0, y = 0 and the top open for views and beam entry. These are backgrounds/scan surfaces; grey paint alone is not a certified laser enclosure.
-- Use the room's normal installed lighting at its ordinary setting. No extra tracking lamps, deliberate dimming, over-lighting or lighting stress campaign is required for acceptance. Position the installation without a direct sun patch or strong specular glare on the volume.
-- White ball, red laser and grey panels are the selected contrast arrangement. Spot/ball/marker visibility still has to pass F-VLT-1/2/12/13/31 and NF-VLT-32 with the actual cameras in that ordinary room light.
-- No lux threshold, exposure time, gain or white-balance value is asserted without a camera. Determine and record camera settings after OQ-1, and actual exposure timing under OQ-12. Room brightness and sensor exposure are separate parameters; ADR-VLT-020 now selects bounded startup auto settings and locking, while actual model-specific settings must be recorded.
-- Record room, light setting, daylight condition and camera settings with the reference data. Significant lighting/setup changes follow NF-VLT-21's re-recording rule.
+Use matte medium-grey floor and far walls, approximately RAL 7037, with the room's ordinary ceiling lighting. No extra lamps, deliberate dimming, over-lighting or direct sun patch. White ball and red spot must meet detection/calibration acceptance with frozen settings. Grey panels are not a certified laser enclosure.
 
 ### Calibration markers
 
-Use 18 ArUco markers from the 4 × 4, 50-ID dictionary, rigidly attached to the frame-fixed panels. Each coded black square is 140 mm wide with a 20 mm white margin on every side (180 mm overall). Confirm readability in the final camera mode. Measure actual corner coordinates once for `marker_map`.
+Use 18 DICT_4X4_50 markers, IDs 0-17. Coded square 140 mm, white margin 20 mm, total pad 180 mm. Every pad lies inside its 750 mm panel. Measure actual corners; nominal design geometry is not calibration.
 
-Use this ordered local centre list `(u, v)` in mm: (120, 120), (400, 120), (680, 120), (120, 680), (400, 680), (680, 680). IDs follow that order on each plane:
+| Plane | ID and centre in cube mm |
+| --- | --- |
+| floor | 0: (290, 400, 0); 1: (470, 400, 0); 2: (650, 400, 0); 3: (290, 650, 0); 4: (470, 650, 0); 5: (650, 650, 0) |
+| xwall | 6: (750, 290, 120); 7: (750, 470, 120); 8: (750, 650, 120); 9: (750, 290, 330); 10: (750, 470, 330); 11: (750, 650, 330) |
+| ywall | 12: (290, 750, 120); 13: (470, 750, 120); 14: (650, 750, 120); 15: (290, 750, 330); 16: (470, 750, 330); 17: (650, 750, 330) |
 
-| IDs | Plane | Centre P, cube mm | Marker right U | Marker down V |
-| --- | --- | --- | --- | --- |
-| 0…5 | Floor | (u, v, 0) | (1, 0, 0) | (0, -1, 0) |
-| 6…11 | Far x wall | (800, u, v) | (0, -1, 0) | (0, 0, -1) |
-| 12…17 | Far y wall | (u, 800, v) | (1, 0, 0) | (0, 0, -1) |
+Floor U=(1,0,0), V=(0,-1,0); x wall U=(0,-1,0), V=(0,0,-1); y wall U=(1,0,0), V=(0,0,-1). Printed TL/TR/BR/BL coded corners are P-70U-70V, P+70U-70V, P+70U+70V, P-70U+70V.
 
-Print in the U/V orientation. Coded-square corners in printed top-left, top-right, bottom-right, bottom-left order are `P - 70U - 70V`, `P + 70U - 70V`, `P + 70U + 70V`, `P - 70U + 70V`. White margins are outside those corners. The calibration uses measured corners, not nominal design coordinates.
-
-Plan for each camera to see at least four complete markers on each of at least two planes. This layout target does not prove a well-conditioned intrinsic/distortion fit from a fixed scene. F-VLT-12/3 must demonstrate ≤ 0.5 px reprojection error, calibration within 10 s and the required 3D accuracy with the final camera. A failed fit keeps the camera absent; never substitute nominal calibration. Check marker visibility without the laser first.
+Nominal complete/readable marker counts (floor/x wall/y wall) are 4/6/5, 6/5/6 and 5/6/6 for Cameras0/1/2. Require at least four complete readable markers on each of at least two planes. These counts do not prove readability under occlusion or a well-conditioned intrinsic fit. The physical tests retain <=0.5 px residual, startup calibration <=10 s, pose-check timing and full 3D accuracy requirements.
 
 ### Galvo geometry and calibration points
 
-Nominal galvo optical origin is (-1400, -1400, 2200) mm, neutral aim (400, 400, 400). The beam enters from the open upper-front corner, on the side of the views. A geometric check over the reference swing puts an ideal sphere's centrally illuminated point on the visible hemisphere of all three cameras. Actual support occlusions, spot contrast and NF-VLT-32's ≥ 95 % visibility for every camera pair remain physical tests.
+Galvo optical centre (-1250, -1250, 2050) mm, neutral aim (375, 375, 375) mm. Moving it sufficiently back preserves the complete-cube angle requirement. The largest ideal corner angle is 13.141 degrees; reserving 10% of usable half-angle requires 14.602 degrees. Select >=15 degrees usable optical half-angle, verified with the actual DAC/driver levels. The unamplified nominal +/-8.9 degrees remains insufficient; preserve the verified level-matching/driver qualification of ADR-VLT-015. No physical angle or settling pass is claimed.
 
-The largest centre-axis-to-corner ray angle is about 12.75°. Leaving 10 % of the usable half-angle unused requires ≥ 14.17° usable optical half-angle. The listing's ±15° would meet that geometry only if the full range is driven and measured. The unamplified DAC estimate of ±8.9° (ADR-VLT-015) is insufficient at this position. Baseline level matching makes the full driver input range available, nominally ±5 V, with about 1.7 gain over the DAC peak. Use verified driver gain adjustment if sufficient, otherwise a suitable amplifier stage. Input type, actual gain, DC response, limits and settling remain OQ-4; this is not a wiring design or verification of delivered hardware.
+Use the following 25 local points per panel, 75 total. Floor maps (u,v)->(u,v,0); x wall maps (u,v)->(750,u,v); y wall maps (u,v)->(u,750,v). Each point is nominally seen by at least two cameras, outside every marker pad with >=10 mm clearance and within the cube. Replace a physically occluded point with a reviewed visible grey point and version the map.
 
-The initial galvo scan uses every u/v combination of {20, 250, 400, 550, 780} mm on each panel, using the plane mappings above: 75 points total. Nominal points avoid the marker pads; skip/replace any actually covered by hardware or the ball, and use only points seen by at least two cameras. Arming-check reference points are (240, 240, 0), (800, 560, 240) and (240, 800, 560); replace an occluded point per F-VLT-31. These define points for the existing procedures, not new controls.
+| Panel | Local (u,v) points, mm |
+| --- | --- |
+| floor | (380, 300); (20, 730); (730, 20); (730, 550); (130, 460); (650, 280); (460, 550); (500, 90); (190, 640); (300, 500); (20, 570); (510, 240); (640, 130); (590, 500); (600, 20); (410, 180); (730, 200); (130, 730); (120, 560); (210, 530); (70, 650); (730, 110); (370, 550); (550, 160); (190, 400) |
+| xwall | (380, 430); (20, 20); (730, 20); (730, 600); (20, 390); (370, 20); (550, 220); (220, 230); (180, 580); (510, 600); (620, 430); (40, 200); (730, 230); (550, 20); (190, 50); (190, 400); (340, 600); (380, 220); (60, 520); (500, 470); (110, 300); (270, 490); (620, 550); (730, 480); (140, 150) |
+| ywall | (380, 430); (20, 20); (730, 20); (730, 600); (20, 390); (370, 20); (550, 220); (220, 230); (180, 580); (510, 600); (620, 430); (40, 200); (730, 230); (550, 20); (190, 50); (190, 400); (340, 600); (380, 220); (60, 520); (500, 470); (110, 300); (270, 490); (620, 550); (730, 480); (140, 150) |
 
-### Electronics and completion checks
+Arming-check points: (380, 300, 0); (750, 225, 450); (225, 750, 450) mm. Each is nominally seen by all three cameras and is on grey surface. Scan dwell <=250 ms per point; arming-check dwell <=250 ms per point, complete arming check <=1 s.
 
-Keep the five Pi 3 nodes and dedicated wired switch (at least six ports for nodes plus monitoring laptop). Mount power supplies/galvo driver outside the view and secure leads. The accessible kill switch stays outside beam paths; the existing laser isolation and laser-safety requirements continue to apply. No new safety certification is claimed.
+### Completion checks
 
-Before reference recording: measure the frame, ball, rest point, marker corners and optical poses; verify field of view, marker readability, scan coverage, spot visibility and motion bounds. Then measure capture/detection and full T1 timing under ordinary room lighting, and record NF-VLT-21's data. Close the combined detection/calibration/triangulation/timing/prediction/placement error budget against the actual ball radius. Independent percentiles cannot simply be added as proof. OQ-14 remains open for that budget and evidence; OQ-12 remains camera-dependent.
-
-## Rationale
-
-An 800 mm cube contains the 50 mm ball and 300 mm deflection with clearance. A matte white ball and neutral grey background give a simple starting contrast arrangement. The two far walls and floor supply non-coplanar references and existing galvo-scan surfaces. The offset overhead view avoids the suspension axis; upper-front illumination exposes the lit side toward the views. Ordinary room lighting follows the user's stated conditions.
-
-**Camera-profile amendment (ADR-VLT-020/021/022):** Pi 3 remains fixed. This current table uses elevated side views and enlarged 140 mm coded markers for the 640 × 480 profile; the former 400 mm side height and 80 mm coded squares are superseded. Exposure/gain/row policy, rates, numeric timing and the combined error/test plan are now selected in camera-profile.json; only the camera-model binding and measured results remain pending. Its earlier paragraphs describing all camera settings/budgets as unchosen are historical context, superseded by that profile.
+Measure cube/ball/rest position, marker corners, camera/galvo poses and locked lens position. Recheck the <=750 mm distance including measurement uncertainty, complete movement/marker/scan visibility, minimum pixel sizes, every camera pair, actual angle and timing. Then record the final reference set. NF-VLT-29 retains the electrical analyzer bench; no optical timing stimulus or photodiode is introduced.
 
 ## Consequences
 
-- OQ-3 is resolved as a design choice; as-built measurements are still required.
-- OQ-7's colour/background choice is resolved, with camera-dependent visibility validation pending. No lighting-extreme acceptance requirement is added.
-- The motion bounds are fixed by NF-VLT-1 (2026-11-12); OQ-14 keeps only the combined error budget (ADR-VLT-022). Exposure/error policies and real performance remain unverified.
-- OQ-1 camera model/binding and delivered-hardware checks in OQ-4 remain open; OQ-12 numeric policy is resolved by ADR-VLT-021.
-- `cube_size_mm` defaults to {x: 800, y: 800, z: 800}. Nominal rest centre (400, 400, 300) is replaced by the hand measurement. Marker/mount layout is defined; software architecture and Gate 1 remain pending.
+Profile VLT-CAM-2 supersedes the IMX219/640x480 layout for this M4 amendment. Ordinary lighting, Pi 3, 80-120 observations/s, 45 ms T1 and the combined error budget remain binding. Hardware qualification is open, including autofocus lock, row timing, Python processing and actual FOV.
 
 ## Traces to
 
-F-VLT-1…7, F-VLT-9, F-VLT-12/13/24/31, NF-VLT-1/2/3/17/18/21/32, OQ-1/3/4/7/12/13/14, ADR-VLT-011/012/015
+F-VLT-1/2/3/7/12/13/24/31/43/44, NF-VLT-1/17/18/21/32/35/36, ADR-VLT-015/020/022/025

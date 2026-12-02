@@ -1,56 +1,46 @@
 {
   "schema_version": 1,
-  "profile_id": "VLT-CAM-1",
+  "profile_id": "VLT-CAM-2",
   "status": "test plan and fixtures; no measurements or recordings yet",
   "static_positions_mm": [
     [
-      100,
-      100,
-      100
+      300,
+      300,
+      200
     ],
     [
-      100,
-      100,
-      700
+      300,
+      300,
+      300
     ],
     [
-      100,
-      700,
-      100
-    ],
-    [
-      100,
-      700,
-      700
-    ],
-    [
-      700,
-      100,
-      100
-    ],
-    [
-      700,
-      100,
-      700
-    ],
-    [
-      700,
-      700,
-      100
-    ],
-    [
-      700,
-      700,
-      700
-    ],
-    [
-      400,
-      400,
+      300,
+      300,
       400
     ],
     [
+      300,
+      300,
+      500
+    ],
+    [
+      300,
+      200,
+      300
+    ],
+    [
+      300,
       400,
+      300
+    ],
+    [
+      200,
+      300,
+      300
+    ],
+    [
       400,
+      300,
       300
     ]
   ],
@@ -86,14 +76,14 @@
     "physical_end_to_end": "time-weighted observed hits, 3 consecutive runs with 3 cameras and 3 with each pair; logic analyzer on trace pins, laser enable and kill-switch contact; no optical stimulus or sensor; unobserved input and physical output from timestamps and stage budgets"
   },
   "recording": {
-    "image_format": "lossless PNG at the selected 640x480 capture rate; timestamps and calibration preserved",
+    "image_format": "Lossless PNG in the qualified 640x360 Observation plane at the qualified capture rate; original sensor timestamps, mode/crop/resize, fixed focus and calibration preserved",
     "default_record_images": false,
     "mode": "explicit reference profile; normal loop must not block",
     "per_camera_buffer_limit_mib": 64,
     "full_dataset_archive_limit_gib": 16,
     "on_overflow": "count drops, stop/invalidate the affected reference take, preserve tracking; incomplete runs cannot qualify",
     "repository": "manifest, annotations, replay observations and reviewed lossless reference pack; full raw takes retained in the local project reference archive, not silently committed as unbounded binaries",
-    "manifest": "SHA-256 file hashes, setup/profile/calibration IDs, room/light/daylight and exposure/gain/AWB settings, geometry/reference uncertainties, scope of each take; no people in stored images"
+    "manifest": "SHA-256 file hashes, setup/profile/calibration IDs, room/light/daylight and exposure/gain/AWB settings, geometry/reference uncertainties, scope of each take; no people in stored images Record the complete compact installation revision and locked lens position."
   },
   "qualification": {
     "duration_min": 10,
@@ -111,7 +101,8 @@
     ],
     "joint_aiming_error_p95_mm": 23,
     "minimum_hit_rate": 0.8,
-    "failures": "missing timestamps, bad metadata, frame backlogs, exposure >2 ms, row correction outside tolerance, insufficient contrast/calibration or unmet budgets fail qualification; no fabricated pass"
+    "failures": "missing timestamps, bad metadata, frame backlogs, exposure >2 ms, row correction outside tolerance, insufficient contrast/calibration or unmet budgets fail qualification; no fabricated pass",
+    "geometry_scope": "Fourteen static positions span the qualified ball-motion volume; cube-wide corner visibility is not required. Each reference and calibration-scan point must be seen by at least two cameras."
   },
   "deliverables": [
     "camera hardware/mode identification and reproducible settings",
