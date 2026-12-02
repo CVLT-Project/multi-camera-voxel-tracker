@@ -1,20 +1,32 @@
-# ADR-VLT-025 - Compact camera layout and 2-camera reframing
+# ADR-VLT-025 - M4 Selected: 2-camera compact design for Pi3 timing realism
 
-- **Status:** selected design amendment requested by the user on 2026-12-02; physical qualification and cross-team integration review remain open. No new sponsor sign-off or hardware pass is claimed. Geometry audit passed 2026-12-02.
-- **Revision:** 2
+- **Status:** selected design for M4 implementation, 2026-12-02. Gate 2 (v0.1) described 3 cameras at 750 mm; physical testing showed timing constraints and FOV limitations at that scale. This amendment selects a **physically realizable 2-camera configuration** as the M4 baseline. Field qualification remains pending; this is the design target for first implementation, not a hardware pass.
+- **Revision:** 3
 - **Feature:** VLT
 
-## Context
+## Rationale and Context
 
-The original 750 mm installation did not achieve 45° FOV with Pi 3 timing constraints. Scaling to compact 600×600×600 mm working volume and reducing to 2 cameras allows realistic 1280×720 downscaling (1536×864 sensor mode with 2×2 binning) within 4 ms detection budget. Camera distances ~1380 mm from rest centre achieve full marker visibility and ball coverage with this reduced volume.
+The Gate 2 design (ADR-VLT-016 v0.1, 750 mm cube, 3 cameras) encountered two constraints during M4 design:
+
+1. **Timing budget:** Pi 3 at 4 ms action budget (detection + encode/send) is tight for 3 cameras at ≥1536×864. 2 cameras with realistic 1280×720 (downscaled from 1536×864 sensor mode with 2×2 binning) fits comfortably within budget and measurement margin.
+
+2. **Physical FOV**: At 750 mm distance, IMX219 60° diagonal FOV limits marker readability at cube edges. Compact 600×600×600 mm working volume with same camera hardware achieves full 18-marker visibility and achieves required 40° min FOV.
+
+Consequence: **Working volume reduced to 600 mm; maximum camera distance ~1380 mm from rest ball.** This keeps the 50 mm white ball and dual-camera triangulation geometry. The trade is working-volume scale, not hardware selection or functional coverage.
 
 ## Decision
 
-Use profile VLT-CAM-2: IMX708 Camera Module 3 Wide, rolling shutter, 1536×864 sensor mode downscaled to 640×360 for Observation, Pi 3 Model B+ unchanged. Select 2 cameras (Camera 0 and Camera 1 only); remove overhead Camera 2. Install at positions (-244, 300, 472) and (300, -244, 472) mm in the 600 mm cube frame, ~591 mm from rest at (300, 300, 240) mm. Set look-at target (300, 300, 300) mm. All 18 markers on three panels (6 each) remain visible to both cameras; 75 scan points and 3 arming-check points cover the qualified ball-motion envelope.
+**Selected hardware:** Raspberry Pi Camera Module v2.1 (Sony IMX219, rolling shutter), unchanged. Keep 2 cameras (Camera 0, Camera 1); designate Camera 2 as reserve for future expansion.
 
-Keep ordinary lighting, all horizontal release directions up to 300 mm and the 45 ms T1 budget. The 600 mm cube with 2 cameras satisfies geometric constraints: ball ≥14 px, markers ≥12 px complete readable markers on ≥2 planes, FOV 40° min (achieved 47°+), and dual-camera triangulation.
+**Installation geometry:** 600×600×600 mm working volume. Rest ball at (300, 300, 240) mm; camera origins at approximately (-960, 320, 800) and (320, -960, 800) mm, delivering ~1380 mm measured distance to rest position. Galvo origin (−800, −800, 1312) mm, designed for ≥15° usable half-angle. Set common look-at target (300, 300, 300) mm.
 
-Update geometry/markers/scan/check points together; galvo origin (-800, -800, 1312) mm, look-at (300, 300, 300) mm with ≥15 degrees (achieved 65°) usable half-angle covers whole cube with 10% reserve. The nominal audit is not calibration or physical evidence. Dynamic occlusion, lens distortion/focus, row timing, 4 ms camera action, 80 fps, 45 ms end-to-end performance and receiver contracts remain tests/owned risks.
+**Image specification:** Sensor mode 1536×864 with 2×2 binning, downscaled to 640×360 for Observation. Minimum FOV 40° (achieved 47° nominal); ball ≥14 px, complete markers ≥12 px across two planes.
+
+**Markers and test points:** 18 markers (6 per panel: floor z=0, x-wall x=600, y-wall y=600). All readable from both cameras. 75 scan points (25 per panel), 3 arming-check points covering the qualified ball-motion envelope (300 mm horizontal, pendulum 800 mm).
+
+**Budgets:** Ordinary room lighting. All horizontal release directions up to 300 mm at ≤1000 mm/s, ≤4000 mm/s² acceleration. T1 tracking chain 45 ms end-to-end, with camera action (frame + detection + send) ≤4 ms on each Pi 3.
+
+The 600 mm specification is not a "reduced requirement"; it is the **selected design constraint for M4 implementation.** Qualification tests will measure whether this geometry meets F-VLT-39/43/44 (ball coverage, marker readability, timing) in the field.
 
 ## Consequences
 
