@@ -1,0 +1,323 @@
+{
+  "team": "Kamera Team",
+  "milestone": "M4",
+  "date": "2 December 2026",
+  "scope": "camera team; one report for the CameraNode type",
+  "sourceRevision": 2,
+  "sourceVersion": "0.2",
+  "sourceFile": "VLT/20-concept.v2.md",
+  "sourceSha256": "dab9248715081a4f05c7ae34879603fb331836f6ecd2cf33385b84581b62c1ce",
+  "supportingSourceSha256": {
+    "build_m4_camera.js": "1b00105cf2a842e4e0a1e62dbe589441ee0dd33ea458e37880894415ce3778dd",
+    "m4_camera_content.js": "1c52e1418e05c05426a328c8692b80c7476e9928397e01c839d1089ffe92f555",
+    "camera_geometry.js": "28b7b425732d049b069a6781669631f714f4221e7728ccc50a107659c50c0236",
+    "../decisions/ADR-VLT-016-reference-setup-and-room-lighting.md": "042fb4fbde2331407de77f80623222b6f2fe68d4fca5c2b0288a62324979ed3b",
+    "../decisions/ADR-VLT-020-camera-acquisition-and-handoff-profile.md": "71b335356efa77eac392e53df8ff4eff3b9f02d6694368c78e8f6e8da1b8a3e5",
+    "../decisions/ADR-VLT-025-compact-camera-layout.md": "646ff1874ba382f0039f1c8b2ddea08c523cda7a7eccd6eec1531531d7c2f6e2",
+    "../VLT/camera-profile.json": "04a960207ca62667ebe9a279e339037aec723401cc818e92d2c7be9bf64c9ca3",
+    "../VLT/camera-observation.schema.json": "cbe150eaf6183c8185228eae6455e235fd81f28974f829a7cc37f4818b83c2e1",
+    "../VLT/camera-calibration.schema.json": "f354c5d421b1e1ce0fb10ed55f8c1da9e807c4b6396e5893cea432904de6d1c8",
+    "../VLT/camera-reference-plan.json": "984335cb52957a0fa2f790592a4c96e468b34eeb5b7f1944aac3ac8da6432cd3"
+  },
+  "reports": [
+    {
+      "node": "CameraNode",
+      "cameraIds": [
+        0,
+        1
+      ],
+      "pdf": "output/pdf/DRS_M4_Kamera_Team_CameraNode.pdf",
+      "html": "tmp/m4-camera/DRS_M4_Kamera_Team_CameraNode.html",
+      "requirements": [
+        "F-VLT-1",
+        "F-VLT-2",
+        "F-VLT-3",
+        "F-VLT-6",
+        "F-VLT-12",
+        "F-VLT-13",
+        "F-VLT-17",
+        "F-VLT-18",
+        "F-VLT-20",
+        "F-VLT-22",
+        "F-VLT-23",
+        "F-VLT-24",
+        "F-VLT-28",
+        "F-VLT-29",
+        "F-VLT-31",
+        "F-VLT-37",
+        "F-VLT-38",
+        "F-VLT-39",
+        "F-VLT-40",
+        "F-VLT-43",
+        "F-VLT-44",
+        "NF-VLT-1",
+        "NF-VLT-5",
+        "NF-VLT-6",
+        "NF-VLT-7",
+        "NF-VLT-8",
+        "NF-VLT-9",
+        "NF-VLT-10",
+        "NF-VLT-11",
+        "NF-VLT-12",
+        "NF-VLT-13",
+        "NF-VLT-14",
+        "NF-VLT-15",
+        "NF-VLT-17",
+        "NF-VLT-18",
+        "NF-VLT-19",
+        "NF-VLT-20",
+        "NF-VLT-21",
+        "NF-VLT-22",
+        "NF-VLT-23",
+        "NF-VLT-24",
+        "NF-VLT-26",
+        "NF-VLT-27",
+        "NF-VLT-28",
+        "NF-VLT-29",
+        "NF-VLT-31",
+        "NF-VLT-32",
+        "NF-VLT-33",
+        "NF-VLT-34",
+        "NF-VLT-35",
+        "NF-VLT-36"
+      ],
+      "tests": 27,
+      "coverage": {
+        "F-VLT-1": [
+          "CAM-L01",
+          "CAM-L03",
+          "CAM-I01",
+          "CAM-T02"
+        ],
+        "NF-VLT-17": [
+          "CAM-L01",
+          "CAM-L02",
+          "CAM-I01"
+        ],
+        "F-VLT-2": [
+          "CAM-L02",
+          "CAM-L03",
+          "CAM-I01",
+          "CAM-T02"
+        ],
+        "F-VLT-43": [
+          "CAM-L03",
+          "CAM-I01",
+          "CAM-I04",
+          "CAM-T01",
+          "CAM-T04"
+        ],
+        "F-VLT-12": [
+          "CAM-L04",
+          "CAM-L05",
+          "CAM-I02",
+          "CAM-I03",
+          "CAM-T05"
+        ],
+        "F-VLT-24": [
+          "CAM-L04",
+          "CAM-L05",
+          "CAM-L06",
+          "CAM-I02",
+          "CAM-I06"
+        ],
+        "F-VLT-23": [
+          "CAM-L05",
+          "CAM-L07",
+          "CAM-I04",
+          "CAM-T03"
+        ],
+        "F-VLT-29": [
+          "CAM-L05",
+          "CAM-L10",
+          "CAM-I03",
+          "CAM-T07"
+        ],
+        "F-VLT-44": [
+          "CAM-L05",
+          "CAM-L06",
+          "CAM-L07",
+          "CAM-I02",
+          "CAM-I03",
+          "CAM-I04",
+          "CAM-T05",
+          "CAM-T07"
+        ],
+        "F-VLT-17": [
+          "CAM-L06",
+          "CAM-I02",
+          "CAM-T07"
+        ],
+        "F-VLT-28": [
+          "CAM-L06",
+          "CAM-I02",
+          "CAM-T05"
+        ],
+        "NF-VLT-27": [
+          "CAM-L07",
+          "CAM-I04",
+          "CAM-T01",
+          "CAM-T03",
+          "CAM-T08"
+        ],
+        "F-VLT-3": [
+          "CAM-L08",
+          "CAM-I08"
+        ],
+        "F-VLT-6": [
+          "CAM-L08"
+        ],
+        "NF-VLT-35": [
+          "CAM-L08",
+          "CAM-I08",
+          "CAM-T08"
+        ],
+        "F-VLT-18": [
+          "CAM-L09",
+          "CAM-T04"
+        ],
+        "F-VLT-20": [
+          "CAM-L09",
+          "CAM-T04",
+          "CAM-T07"
+        ],
+        "F-VLT-22": [
+          "CAM-L09",
+          "CAM-T03",
+          "CAM-T04",
+          "CAM-T07"
+        ],
+        "NF-VLT-24": [
+          "CAM-L09",
+          "CAM-T04"
+        ],
+        "F-VLT-37": [
+          "CAM-L10",
+          "CAM-I05"
+        ],
+        "F-VLT-39": [
+          "CAM-L10",
+          "CAM-I05",
+          "CAM-T02"
+        ],
+        "F-VLT-40": [
+          "CAM-L10",
+          "CAM-I05"
+        ],
+        "NF-VLT-6": [
+          "CAM-L10",
+          "CAM-I05",
+          "CAM-T02"
+        ],
+        "NF-VLT-7": [
+          "CAM-L10"
+        ],
+        "NF-VLT-11": [
+          "CAM-L10",
+          "CAM-I05"
+        ],
+        "NF-VLT-21": [
+          "CAM-L11",
+          "CAM-I08"
+        ],
+        "NF-VLT-22": [
+          "CAM-L11"
+        ],
+        "NF-VLT-31": [
+          "CAM-L11"
+        ],
+        "NF-VLT-15": [
+          "CAM-I01",
+          "CAM-I06"
+        ],
+        "F-VLT-38": [
+          "CAM-I05"
+        ],
+        "NF-VLT-8": [
+          "CAM-I05"
+        ],
+        "NF-VLT-13": [
+          "CAM-I06"
+        ],
+        "NF-VLT-14": [
+          "CAM-I06"
+        ],
+        "NF-VLT-28": [
+          "CAM-I06",
+          "CAM-I07"
+        ],
+        "NF-VLT-10": [
+          "CAM-I07"
+        ],
+        "NF-VLT-32": [
+          "CAM-I08"
+        ],
+        "NF-VLT-36": [
+          "CAM-I08"
+        ],
+        "F-VLT-13": [
+          "CAM-I08"
+        ],
+        "F-VLT-31": [
+          "CAM-I08"
+        ],
+        "NF-VLT-18": [
+          "CAM-T01",
+          "CAM-T02",
+          "CAM-T03",
+          "CAM-T06"
+        ],
+        "NF-VLT-33": [
+          "CAM-T01",
+          "CAM-T02",
+          "CAM-T05",
+          "CAM-T08"
+        ],
+        "NF-VLT-19": [
+          "CAM-T02",
+          "CAM-T08"
+        ],
+        "NF-VLT-20": [
+          "CAM-T03",
+          "CAM-T04"
+        ],
+        "NF-VLT-29": [
+          "CAM-T03",
+          "CAM-T04",
+          "CAM-T06"
+        ],
+        "NF-VLT-5": [
+          "CAM-T04"
+        ],
+        "NF-VLT-26": [
+          "CAM-T05",
+          "CAM-T06",
+          "CAM-T07"
+        ],
+        "NF-VLT-34": [
+          "CAM-T06",
+          "CAM-T07"
+        ],
+        "NF-VLT-23": [
+          "CAM-T07"
+        ],
+        "NF-VLT-1": [
+          "CAM-T08"
+        ],
+        "NF-VLT-9": [
+          "CAM-T08"
+        ],
+        "NF-VLT-12": [
+          "CAM-T08"
+        ]
+      },
+      "layout": {
+        "pages": 38,
+        "overflows": 0,
+        "tests": 27,
+        "requirements": 51
+      },
+      "sha256": "bdcc18eb18e369b89492a328309ec2f202ef2a3ecd8552e08e5edbd3a5ad977b"
+    }
+  ]
+}

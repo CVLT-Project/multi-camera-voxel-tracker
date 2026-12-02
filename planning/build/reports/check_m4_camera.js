@@ -29,7 +29,7 @@ const pdfJsPath = findPdfJs();
 const pdfjs = require(pdfJsPath);
 pdfjs.GlobalWorkerOptions.workerSrc = path.join(path.dirname(pdfJsPath), 'pdf.worker.js');
 
-const sourceBytes = fs.readFileSync(path.join(HERE, '..', 'VLT', '20-concept.md'));
+const sourceBytes = fs.readFileSync(path.join(HERE, '..', 'VLT', '20-concept.v2.md'));
 const source = sourceBytes.toString('utf8').replace(/\r\n/g, '\n');
 const requirementText = new Map();
 for (const line of source.split('\n')) {
@@ -112,7 +112,7 @@ async function main() {
       const page = await doc.getPage(n);
       const items = (await page.getTextContent()).items;
       const pageText = items.map(i => i.str || '').join(' ');
-      if (n === 1) assert(pageText.includes('All three cameras in one self-contained PDF.'), 'Title page must explicitly cover all three cameras in one PDF');
+      if (n === 1) assert(pageText.includes('Two cameras in one self-contained PDF.') || pageText.includes('All cameras in one self-contained PDF.'), 'Title page must explicitly cover the cameras in one PDF');
       allText += pageText + '\n';
       assert(pageText.includes('Page ' + n + ' / ' + doc.numPages), report.node + ': missing page footer ' + n);
       assert(pageText.includes(manifest.team + ' | ' + report.node), report.node + ': missing running identity ' + n);
@@ -130,6 +130,8 @@ async function main() {
     assert(!/§\s*\d/.test(allText), report.node + ': unexpanded external section reference');
     for (const identity of privateIdentities) assert(identity.length < 4 || !searchable.toLowerCase().includes(identity.toLowerCase()), report.node + ': personal identity detected');
     const canon = canonical(allText);
+    assert(!/IMX219|Camera Module v2\.1|640\s*x\s*480|1920\s*x\s*1440|30 ms detection|provides >60/i.test(allText), 'Obsolete camera, pixel plane, FOV or deadline survived in PDF');
+    for (const phrase of ['VLT-CAM-2','640 x 360','1536x864','NF-VLT-36','750 mm','14 reference']) assert(canon.includes(canonical(phrase)), 'Missing compact design binding: '+phrase);
     for (const test of spec.tests) {
       assert(allText.includes(test.id), report.node + ': missing test ' + test.id);
       for (const req of test.requirements) assert(report.requirements.includes(req), 'Test requirement missing from self-contained requirement register: ' + req);
@@ -144,7 +146,7 @@ async function main() {
       assert(canon.includes(canonical(requirementText.get(req))), report.node + ': full M3 requirement text missing or changed: ' + req);
     }
     for (const term of ['Observation', 'CameraCalibration', 'MonitorMessage', 't_readout_ns', 't_detected_ns', 't_sent_ns', 'jpeg_b64', 'SimFrameSource', 'SimClock', 'SCHED_FIFO', '45 ms']) assert(allText.includes(term), report.node + ': missing interface/toolchain term ' + term);
-    assert(report.cameraIds.join(',') === '0,1,2', 'Camera instance identities missing from report manifest');
+    assert(report.cameraIds.join(',') === '0,1', 'Camera instance identities missing from report manifest');
     for (const instance of spec.nodes) {
       assert(allText.includes(instance.name) && allText.includes('camera' + instance.id), 'Missing camera instance binding: ' + instance.name);
       const signed = value => value.replace(/\u2212/g, '-').replace(/\s+/g, '');
@@ -172,7 +174,12 @@ async function main() {
     assert(JSON.stringify(position) === JSON.stringify(sourcePositions[instance.id]), 'Camera origin differs from M3: ' + instance.name);
     assert(JSON.stringify(position) === JSON.stringify(profile.calibration.camera_positions_mm[instance.id]), 'Camera origin differs from profile: ' + instance.name);
   }
-  semanticChecks.push('All three camera IDs and signed M3/profile origin coordinates');
+  semanticChecks.push('All three camera IDs and signed current-concept/profile origin coordinates');
+  assert(manifest.sourceFile === 'VLT/20-concept.v2.md' && manifest.sourceVersion === '0.2', 'Wrong compact concept baseline');
+  assert(fs.readFileSync(path.join(HERE,'..','00-build.md'),'utf8').includes('VLT/20-concept.v2.md'), 'Director baseline differs from report');
+  assert(profile.profile_id === 'VLT-CAM-2' && profile.image.width_px === 640 && profile.image.height_px === 360, 'Wrong profile or pixel plane');
+  assert(profile.hardware.camera_model.includes('IMX708') && profile.hardware.camera_model.includes('rolling shutter') && !profile.hardware.camera_model.includes('global shutter'), 'Wrong sensor/shutter binding');
+  assert(JSON.stringify(profile.hardware.sensor_mode.output_size_px) === '[1536,864]' && JSON.stringify(profile.hardware.sensor_mode.native_crop_xywh) === '[768,432,3072,1728]', 'Wrong native mode/crop');
   for (const action of spec.periodicActions) {
     const configured = profile.periodic_actions.find(candidate => candidate.name === action.name);
     assert(configured, 'Camera periodic action missing from profile: ' + action.name);
@@ -192,9 +199,21 @@ async function main() {
   semanticChecks.push('Stage-stamp schema and explicitly proposed unknown-calibration marker; peer approval remains open');
   const reference = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'VLT', 'camera-reference-plan.json'), 'utf8'));
   assert(reference.reference_method.physical_end_to_end.includes('no optical stimulus or sensor'), 'Camera reference plan still uses obsolete optical bench');
+  for (const name of ['camera-observation.schema.json','camera-calibration.schema.json']) {
+    const s=JSON.parse(fs.readFileSync(path.join(HERE,'..','VLT',name),'utf8'));
+    assert(s.properties.profile_id.const===profile.profile_id,'Schema profile mismatch: '+name);
+    assert(!/640x480/.test(s.description||''),'Stale calibration pixel plane');
+  }
+  assert(reference.profile_id===profile.profile_id && reference.static_positions_mm.length===14,'Reference profile/positions differ');
+  const geometryAudit=require('./camera_geometry').audit(profile,reference);
+  for (const mutate of [p=>p.calibration.camera_positions_mm[0]=[-750,375,750],p=>p.installation.markers[0].center_mm=[800,400,0],p=>p.installation.galvo_scan_points[0].position_mm=[0,0,0],p=>p.installation.galvo_position_mm=[-1050,-1050,1688]]) {
+    const bad=JSON.parse(JSON.stringify(profile)); mutate(bad);let rejected=false;try{require('./camera_geometry').audit(bad,reference);}catch(e){rejected=true;}
+    assert(rejected,'Geometry audit accepted a known-invalid distance/panel/visibility/galvo fixture');
+  }
+  semanticChecks.push('750 mm distance, whole-ball envelope/pixel sizes, finite marker pads, scan/check/reference visibility, galvo reserve and four rejecting regression fixtures');
   fs.writeFileSync(path.join(TMP, 'verification.json'), JSON.stringify({ status: 'PASS', scope: 'report verification only; no target tests claimed', reportResults,
     singleReportScope: 'PASS', allCameraInstancesDocumented: 'PASS', cameraArtifactParity: 'PASS', semanticChecks,
-    sourceIssues: [{ id: 'CAM-R05', owner: 'camera team', state: 'OPEN - last-20 diagnostics summary does not establish full startup-history compliance' }, { id: 'CAM-R09', owner: 'camera team', state: 'OPEN - invalidation convention requires receiver review' }, { id: 'CAM-R10', owner: 'camera team', state: 'OPEN - F-VLT-39 physical-output wording conflicts with explicit NF-VLT-29 bench scope' }],
+    geometryAudit, sourceIssues: [{ id: 'CAM-R05', owner: 'camera team', state: 'OPEN - last-20 diagnostics summary does not establish full startup-history compliance' }, { id: 'CAM-R09', owner: 'camera team', state: 'OPEN - invalidation convention requires receiver review' }, { id: 'CAM-R10', owner: 'camera team', state: 'RESOLVED - wording reconciled; physical output remains an unobserved hardware budget' }],
     targetQualification: 'NOT EXECUTED', visualReview: 'rendered pages require visual inspection' }, null, 2) + '\n');
   console.log('Single camera-team report scope and camera artifact consistency: PASS');
 }

@@ -1,0 +1,83 @@
+{
+   "checksum": "4261c84bf5b926afa07252d42954099f",
+   "roots": {
+      "bookmark_bar": {
+         "children": [ {
+            "date_added": "13440621913504994",
+            "date_last_used": "0",
+            "guid": "0ef14af1-135f-476b-945f-ad6b507de934",
+            "id": "8",
+            "name": "Lenovo Support",
+            "show_icon": false,
+            "source": "oem_preload",
+            "type": "url",
+            "url": "https://support.lenovo.com/",
+            "visit_count": 0
+         }, {
+            "date_added": "13440621913504912",
+            "date_last_used": "0",
+            "guid": "4748bced-8488-4438-a8c4-34d1029dd7a4",
+            "id": "7",
+            "name": "Lenovo",
+            "show_icon": false,
+            "source": "oem_preload",
+            "type": "url",
+            "url": "https://www.lenovo.com/",
+            "visit_count": 0
+         }, {
+            "date_added": "13440621913504587",
+            "date_last_used": "0",
+            "guid": "c471d50d-1fe4-4e3f-b41b-50d13e421479",
+            "id": "6",
+            "name": "McAfee",
+            "show_icon": false,
+            "source": "oem_preload",
+            "type": "url",
+            "url": "https://www.mcafee.com/consumer/v/browserfav/lenovo.html",
+            "visit_count": 0
+         } ],
+         "date_added": "13440621913370645",
+         "date_last_used": "0",
+         "date_modified": "13440621913504994",
+         "guid": "0bc5d13f-2cba-5d74-951f-3f233fe6c908",
+         "id": "1",
+         "name": "Favoritenleiste",
+         "source": "unknown",
+         "type": "folder"
+      },
+      "other": {
+         "children": [  ],
+         "date_added": "13440621913370645",
+         "date_last_used": "0",
+         "date_modified": "0",
+         "guid": "82b081ec-3dd3-529c-8475-ab6c344590dd",
+         "id": "2",
+         "name": "Weitere Favoriten",
+         "source": "unknown",
+         "type": "folder"
+      },
+      "synced": {
+         "children": [  ],
+         "date_added": "13440621913370645",
+         "date_last_used": "0",
+         "date_modified": "0",
+         "guid": "4cf2e351-0e85-532b-bb37-df045d8f8d0f",
+         "id": "3",
+         "name": "Mobile Favoriten",
+         "source": "unknown",
+         "type": "folder"
+      },
+      "workspaces_v2": {
+         "children": [  ],
+         "date_added": "13440621913370645",
+         "date_last_used": "0",
+         "date_modified": "0",
+         "guid": "75aa6670-344f-549d-b742-660f029506ab",
+         "id": "4",
+         "name": "Arbeitsbereiche",
+         "source": "unknown",
+         "type": "folder"
+      }
+   },
+   "version": 1
+}

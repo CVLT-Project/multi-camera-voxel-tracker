@@ -2,10 +2,10 @@
 stage: shared
 owner: build-concept
 status: in_progress
-revision: 22
+revision: 24
 created: 2026-11-02T15:28
-updated: 2026-11-17T20:00
-input: VLT/10-intake.md@2, VLT/20-concept.md@29
+updated: 2026-12-02T11:02
+input: VLT/10-intake.md@2, VLT/20-concept.v2.md@2, ADR-VLT-025
 ---
 
 # CONTEXT — Ubiquitous Language
@@ -86,6 +86,14 @@ _The project's shared domain dictionary. Developers and agents use these terms �
 - Units: distances in mm, times in ns of the shared PTP clock (`int64`), image positions in px — suffixes `_mm`, `_ns`, `_px` in identifiers.
 - Node types are lower-case nouns (`camera`, `control`, `galvo`) and name the `src/` subfolders.
 - Messages and data structures are nouns in PascalCase (`Observation`, `Target`); functions are verbs.
+
+## Compact installation vocabulary - 2026-12-02
+
+| Term | Meaning | In code | Introduced by | Status |
+| --- | --- | --- | --- | --- |
+| camera-to-rest distance | Euclidean lens optical-centre to resting ball-centre distance; maximum 750 mm including measurement uncertainty | maximum_camera_to_rest_ball_mm | VLT / ADR-VLT-025 | active |
+| qualified ball-motion volume | Complete permitted pendulum envelope including ball radius and the explicitly checked reference placements inside the cube; does not imply full-cube camera coverage | installation qualification | VLT / ADR-VLT-025 | active |
+| compact camera profile | VLT-CAM-2, IMX708 Wide rolling shutter, 1536x864 native sensor mode downscaled to 640x360 with locked focus | profile_id | VLT / ADR-VLT-025 | active |
 
 ## Notes (human)
 

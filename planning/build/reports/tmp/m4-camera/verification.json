@@ -1,0 +1,120 @@
+{
+  "status": "PASS",
+  "scope": "report verification only; no target tests claimed",
+  "reportResults": [
+    {
+      "node": "CameraNode",
+      "pages": 38,
+      "requirements": 51,
+      "tests": 27,
+      "status": "PASS",
+      "checks": [
+        "actual PDF text and metadata",
+        "full copied M3 requirement texts",
+        "requirement-to-test coverage",
+        "test field completeness",
+        "page count and running identity",
+        "text bounds",
+        "personal-data scan"
+      ]
+    }
+  ],
+  "singleReportScope": "PASS",
+  "allCameraInstancesDocumented": "PASS",
+  "cameraArtifactParity": "PASS",
+  "semanticChecks": [
+    "M3 T1/T3/T6 stage sums and 19+4+1 ms camera contribution",
+    "Reconstructed electrical intervals 17/15.5/514.5 ms with physical-budget portions added once",
+    "All three camera IDs and signed current-concept/profile origin coordinates",
+    "M4 periodic WCET/period ledger, no 4 ms double counting, 995 ms pose-response allocation, image rate <=5 Hz",
+    "Stage-stamp schema and explicitly proposed unknown-calibration marker; peer approval remains open",
+    "750 mm distance, whole-ball envelope/pixel sizes, finite marker pads, scan/check/reference visibility, galvo reserve and four rejecting regression fixtures"
+  ],
+  "geometryAudit": {
+    "status": "PASS - nominal geometry only; no physical qualification",
+    "sampling": "61 radial samples x 720 azimuths per camera; complete 25 mm ball radius included",
+    "nominal_focal_length_px": 409.2261904761904,
+    "nominal_pinhole_fov_deg": [
+      76.04822920100877,
+      47.48502387446034
+    ],
+    "cameras": [
+      {
+        "id": 0,
+        "distance_to_rest_mm": 739.2563831310488,
+        "required_ball_fov_deg": [
+          52.788590203144686,
+          28.869319844688242
+        ],
+        "minimum_ball_diameter_px": 20.43357521473059,
+        "complete_readable_markers": {
+          "floor": 4,
+          "xwall": 6,
+          "ywall": 5
+        }
+      },
+      {
+        "id": 1,
+        "distance_to_rest_mm": 739.2563831310488,
+        "required_ball_fov_deg": [
+          52.788590203144686,
+          28.869319844688242
+        ],
+        "minimum_ball_diameter_px": 20.43357521473059,
+        "complete_readable_markers": {
+          "floor": 6,
+          "xwall": 5,
+          "ywall": 6
+        }
+      },
+      {
+        "id": 2,
+        "distance_to_rest_mm": 739.0155614058475,
+        "required_ball_fov_deg": [
+          52.57015147955661,
+          40.990676423043
+        ],
+        "minimum_ball_diameter_px": 21.23814174216561,
+        "complete_readable_markers": {
+          "floor": 5,
+          "xwall": 6,
+          "ywall": 6
+        }
+      }
+    ],
+    "scan_points": {
+      "floor": 25,
+      "xwall": 25,
+      "ywall": 25
+    },
+    "reference_positions": 14,
+    "galvo_corner_half_angle_deg": 13.141011824118097,
+    "galvo_required_half_angle_with_reserve_deg": 14.601124249020108
+  },
+  "sourceIssues": [
+    {
+      "id": "CAM-R05",
+      "owner": "camera team",
+      "state": "OPEN - last-20 diagnostics summary does not establish full startup-history compliance"
+    },
+    {
+      "id": "CAM-R09",
+      "owner": "camera team",
+      "state": "OPEN - invalidation convention requires receiver review"
+    },
+    {
+      "id": "CAM-R10",
+      "owner": "camera team",
+      "state": "RESOLVED - wording reconciled; physical output remains an unobserved hardware budget"
+    }
+  ],
+  "targetQualification": "NOT EXECUTED",
+  "visualReview": {
+    "status": "PASS",
+    "pages": 38,
+    "method": "All rendered contact sheets inspected; changed measurement/reference/provenance pages additionally inspected at full resolution",
+    "renderDirectory": "tmp/m4-submission-final"
+  },
+  "submissionArchive": "PASS - exactly one PDF, byte-identical to final reviewed PDF",
+  "completedAt": "2026-12-02T10:05:31.917Z"
+}

@@ -33,7 +33,7 @@
       "const": 1
     },
     "profile_id": {
-      "const": "VLT-CAM-1"
+      "const": "VLT-CAM-2"
     },
     "camera_id": {
       "enum": [

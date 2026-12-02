@@ -1,0 +1,16 @@
+wip(VLT): specify camera-team profile and refresh M2 report
+
+Define the reference setup and camera handoff, reconcile startup and optical
+effect shutdowns, select explicit timing/error budgets, and regenerate the
+M2 review report while retaining Raspberry Pi 3 and leaving the camera
+hardware model and physical qualification pending.
+
+The user requested a PR, authorizing this WIP commit without freezing the
+requirements or recording Gate 1 approval. Temporary PDF QA renders are
+excluded; the original report and reproducible generator are retained.
+
+Traces to: F-VLT-1, F-VLT-2, F-VLT-3, F-VLT-4, F-VLT-8, F-VLT-12,
+F-VLT-13, F-VLT-17, F-VLT-21, F-VLT-22, F-VLT-24, F-VLT-26,
+F-VLT-28, F-VLT-31, F-VLT-42, F-VLT-43, F-VLT-44, NF-VLT-17,
+NF-VLT-21, NF-VLT-24, NF-VLT-26, NF-VLT-27, NF-VLT-29,
+NF-VLT-30, NF-VLT-33, NF-VLT-34, NF-VLT-35.

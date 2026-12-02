@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 44
+revision: 46
 created: 2026-11-02T15:27
-updated: 2026-12-01T19:40
+updated: 2026-12-02T11:02
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -29,14 +29,14 @@ register: —
 
 | Code | Title | Path | Field of application | Concept version | Status |
 | --- | --- | --- | --- | --- | --- |
-| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.1 | in_progress |
+| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.2 | in_progress |
 
 ## Feature VLT — Voxel Camera with Laser Tracking
 
 | Stage | Skill | File | Status | Current revision | Started | Finished | Minutes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
-| 2 | concept | VLT/20-concept.md | done | 35 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
+| 2 | concept | VLT/20-concept.v2.md | in_progress | 2 | 2026-12-02T10:57 | | compact M4 amendment; historical v0.1@35 remains frozen |
 | 3 | synthesis | VLT/30-synthesis.md | open | — | | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
@@ -47,6 +47,10 @@ register: —
 | PM review | Phase 4 | after concept §3–§10, before architecture | approved | Ralf Hintersteininger (sponsor), with the team | 2026-11-12 | requirements of concept rev 22 approved as written (Gate 1), incl. all requirements marked "proposed — PM review pending" / "Gate 1 pending". Accepted as open into the architecture (decided at Gate 2): OQ-3, OQ-4, OQ-7, OQ-12, OQ-14 (each with a proposal) and risk R-1 (camera mode vs. NF-VLT-18). Not part of this approval: the requirement change requests in §11 (ADR-VLT-017/020/021/022) — each needs its own team decision |
 | Consistency review | Phase 6 | after architecture, before synthesis | approved | Ralf Hintersteininger (sponsor), with the team | 2026-11-19 | architecture of concept rev 31 approved. A-1, A-2, A-3 (switch-off delay 8 ms from datasheets), A-4 (schema fields before S1) accepted as proposed; A-5 (R-1) and A-6 (R-2) deferred as tracked open items, settled by the S2/S3 bench checks; OQ-3/4/7/12/14 resolved with their proposals; requirement change requests ADR-VLT-017/020/021/022 approved and applied in concept rev 32 (F-VLT-3/4/8/12/13/22/28/31/41 changed; F-VLT-43, F-VLT-44, NF-VLT-35 new); ADR-VLT-016 … 022 accepted |
 | Gap analysis | Phase 9 | after the last slice | pending | | | |
+
+### Compact camera amendment - 2026-12-02
+
+The user requested correction and a submission-ready M4 camera report with <=750 mm lens-to-rest distance. Current concept v0.2@2 integrates ADR-VLT-025/profile VLT-CAM-2. Historical Gate 2 approval applies to v0.1@35; no new sponsor sign-off or target qualification is claimed. Product synthesis remains open. M4 is a complete design/test specification; physical tests and receiver integration review remain explicit owned work.
 
 ## Cross-feature interactions
 
@@ -117,6 +121,9 @@ register: —
 - A-4: camera Observation schema now includes the approved stage stamps (M4 reporting, 2026-12-01); camera timing profile and reference bench plan are aligned too. Target/GalvoStatus schema alignment remains open before S1; runtime camera contract/adoption tests remain to be implemented.
 - M4 camera-team delivery is one CameraNode-type PDF covering all camera instances, separate from synthesis progress. Camera team owns its camera provision recipe and release/wiring qualification; shared `deploy/` ownership and physical target results are not resolved by producing the report.
 - Concept stage is far beyond its 120-min budget (running since 2026-11-02) — note for the retro.
+
+
+- 2026-12-02T10:57: user requested submission-ready compact camera report; camera geometry, profile, schemas, reference plan, ADRs and concept v0.2 aligned; generated M4 PDF/ZIP verification is separate from target qualification.
 
 ## Notes (human)
 

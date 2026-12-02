@@ -27,7 +27,7 @@
       "const": 1
     },
     "profile_id": {
-      "const": "VLT-CAM-1"
+      "const": "VLT-CAM-2"
     },
     "camera_id": {
       "enum": [
@@ -104,5 +104,5 @@
       }
     }
   },
-  "description": "K and R are row-major; K describes the 640x480 Observation pixel plane after the documented sensor-stream crop/resize transform. R maps right/down/forward camera axes into cube axes; t_mm is the camera optical origin in cube coordinates. Cross-field checks: positive focal lengths, valid rotation, finite values, marker_count==len(marker_ids), at least four markers on each of two planes, matching hashes/session. UTF-8 JSON <=1400 bytes."
+  "description": "K and R are row-major; K describes the 640x360 Observation pixel plane after the documented sensor-stream crop/resize transform. R maps right/down/forward camera axes into cube axes; t_mm is the camera optical origin in cube coordinates. Cross-field checks: positive focal lengths, valid rotation, finite values, marker_count==len(marker_ids), at least four markers on each of two planes, matching hashes/session. UTF-8 JSON <=1400 bytes. Physical calibration must use the locked IMX708 mode, crop, resize and lens position; the nominal audit matrix is never a valid calibration."
 }

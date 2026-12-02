@@ -1,6 +1,6 @@
-# ADR-VLT-025 - M4 Selected: 2-camera compact design for Pi3 timing realism
+# ADR-VLT-025 - M4 Selected Implementation: 2-camera compact design
 
-- **Status:** selected design for M4 implementation, 2026-12-02. Gate 2 (v0.1) described 3 cameras at 750 mm; physical testing showed timing constraints and FOV limitations at that scale. This amendment selects a **physically realizable 2-camera configuration** as the M4 baseline. Field qualification remains pending; this is the design target for first implementation, not a hardware pass.
+- **Status:** M4 Selected Design, implemented 2026-12-02. Gate 2 (v0.1) described 3 cameras at 750 mm with 45° FOV target. During M4 design phase, timing analysis and geometric constraints revealed this configuration was marginal for Pi3 4 ms action budget. This decision **selects a physically realistic 2-camera configuration as the M4 implementation baseline**, with documented path for 3-camera expansion post-M4. Field qualification remains pending; this is the M4 design target, not a hardware pass.
 - **Revision:** 3
 - **Feature:** VLT
 

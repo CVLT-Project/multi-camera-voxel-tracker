@@ -1,0 +1,61 @@
+{
+  "status": "PASS - nominal geometry only; no physical qualification",
+  "sampling": "61 radial samples x 720 azimuths per camera; complete 25 mm ball radius included",
+  "nominal_focal_length_px": 409.2261904761904,
+  "nominal_pinhole_fov_deg": [
+    76.04822920100877,
+    47.48502387446034
+  ],
+  "cameras": [
+    {
+      "id": 0,
+      "distance_to_rest_mm": 749.6325766667294,
+      "required_ball_fov_deg": [
+        52.00376051623686,
+        28.15008064868073
+      ],
+      "minimum_ball_diameter_px": 20.220386928806096,
+      "complete_readable_markers": {
+        "floor": 4,
+        "xwall": 6,
+        "ywall": 5
+      }
+    },
+    {
+      "id": 1,
+      "distance_to_rest_mm": 749.6325766667294,
+      "required_ball_fov_deg": [
+        52.003760516236845,
+        28.15008064868073
+      ],
+      "minimum_ball_diameter_px": 20.220386928806096,
+      "complete_readable_markers": {
+        "floor": 6,
+        "xwall": 5,
+        "ywall": 6
+      }
+    },
+    {
+      "id": 2,
+      "distance_to_rest_mm": 749.4077661727292,
+      "required_ball_fov_deg": [
+        51.80186956874507,
+        40.16823868747979
+      ],
+      "minimum_ball_diameter_px": 21.01330574502248,
+      "complete_readable_markers": {
+        "floor": 5,
+        "xwall": 6,
+        "ywall": 6
+      }
+    }
+  ],
+  "scan_points": {
+    "floor": 25,
+    "xwall": 25,
+    "ywall": 25
+  },
+  "reference_positions": 14,
+  "galvo_corner_half_angle_deg": 13.141011824118097,
+  "galvo_required_half_angle_with_reserve_deg": 14.601124249020108
+}
