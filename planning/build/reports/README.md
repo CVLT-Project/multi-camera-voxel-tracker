@@ -7,6 +7,7 @@
 | M3 — integration test debugging concept | `output/pdf/DRS_M3_Voxel_Camera_with_Laser_Tracking_Debugging.pdf` | `build_m3_debug_report.py` (separate file by team decision; reads the debugging section of the concept) |
 | M3 — team contracts (camera, control, laser team) | `output/pdf/DRS_M3_Voxel_Camera_with_Laser_Tracking_Contract_<Team>.pdf` | `build_m3_contracts.py` (one PDF per team from the team contracts in the architecture; copies in module specifications, messages, stage budgets, requirements and increments) |
 | M4 — camera-team node report | `output/pdf/DRS_M4_Kamera_Team_CameraNode.pdf` | `build_m4_camera.js` + `m4_camera_content.js`; one self-contained report for the camera node type |
+| M4 — control-team node report | `output/pdf/DRS_M4_<team>_ControlNode.pdf` | `build_m4_control.py`; one self-contained report for the control node |
 | Class presentation — requirements and system design (2 × 7 slides, 16:9) | `output/pdf/Slides_Requirements_<team>.pdf`, `output/pdf/Slides_System_Design_<team>.pdf` | `build_class_slides.py` (hand-picked summary; uses the system font Noto Sans, embedded in the PDF) |
 | Class presentation — debugging concept (5 slides, 16:9, German and English) | `output/pdf/Slides_Debugging_<team>.pdf`, `output/pdf/Slides_Debugging_<team>_EN.pdf` | `build_debug_slides.py` (follows the system-design deck; reuses the style of `build_class_slides.py`) |
 
@@ -76,3 +77,17 @@ If the submission accepts a ZIP, package only the final CameraNode PDF:
 ```powershell
 Compress-Archive -LiteralPath planning/build/reports/output/pdf/DRS_M4_Kamera_Team_CameraNode.pdf -DestinationPath planning/build/reports/output/pdf/DRS_M4_Kamera_Team.zip -Force
 ```
+
+## M4 control-team delivery
+
+One self-contained report for the **control node** (owner: control team): role and owned modules, M3 transactions T1/T3/T6/T8 with the control stages highlighted in the complete chains, fault reactions and mode activities with a control stage, what the node must do per stage, periodic actions, all messages and signals with fields, rates and JSON examples, platform, toolchain and deployment procedure, 50 node tests (25 logic, 11 I/O, 14 timing on the target; each with requirements, expected result and time measurement), stubs and simulators, open points CTL-R01 … CTL-R11 with role owners, and the full texts of every referenced requirement (Appendix A) with a requirement-to-test coverage table (Appendix B).
+
+Requirement texts, message fields, JSON examples, monitor payloads, stage tables, fault reactions, mode activities and validity limits are copied from the frozen concept (rev 35) at generation time, so the report can't drift from M3. Values the control team chooses for M4 (PTP sync interval, helper WCETs, systemd unit name, TracePin recording fake) are marked "M4 selection". No test is reported as passed.
+
+```sh
+python3 planning/build/reports/build_m4_control.py                      # PDF via local Chrome/Chromium
+python3 planning/build/reports/build_m4_control.py --team "<Moodle team name>"
+python3 planning/build/reports/build_m4_control.py --html-only          # HTML only
+```
+
+Python 3 standard library only; the PDF is printed by a local headless Chrome/Chromium (`--browser <executable>` if not on PATH), offline, with a throw-away profile. The generator stops if a requirement it names is missing from the concept, if a `§` reference or a personal name/student ID is left in the text, if a test lacks requirement, expected result or time measurement, or if an "own" requirement has no node test. The intermediate HTML goes to `tmp/m4-control/` (not versioned). The team name defaults to the M2/M3 report team name; pass the Moodle team name with `--team` if it differs.
