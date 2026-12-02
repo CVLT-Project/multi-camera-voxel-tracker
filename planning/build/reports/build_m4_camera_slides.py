@@ -5,7 +5,7 @@
 
 Same style as the M3 class slides (build_class_slides.py). Hand-picked summary of the
 camera node report (build_m4_node_reports.py) plus two slides on the proposed change
-ADR-VLT-026 (two camera modes), which is not yet accepted. Owner by role only, no names.
+ADR-VLT-026 (compact setup: 400 mm cube, 40 mm ball), which is not yet accepted. Owner by role only, no names.
 
 Usage (from the repository root):
     python3 planning/build/reports/build_m4_camera_slides.py
@@ -46,37 +46,69 @@ def title_slide() -> str:
 """
 
 
-def modes_svg() -> str:
-    """One camera image: full-area calibration mode with the centred tracking crop inside."""
-    W, H = 690, 430
-    sx = 500 / 1640                       # scale binned 1640 px -> 500 svg px
-    ox, oy = 20, 20
-    fw, fh = 1640 * sx, 1232 * sx
-    cx, cy, cw, ch = ox + 500 * sx, oy + 376 * sx, 640 * sx, 480 * sx
+def compact_svg() -> str:
+    """Camera 0's 640 x 480 image of the proposed 400 mm cube (ADR-VLT-026): panels, markers, ball swing."""
+    import math
+    F, S, R = 1357.0, 400.0, 20.0
+    cam, aim = (-1440.0, 200.0, 810.0), (200.0, 200.0, 200.0)
+
+    def sub(a, b): return tuple(x - y for x, y in zip(a, b))
+    def dot(a, b): return sum(x * y for x, y in zip(a, b))
+    def cross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+    def unit(a):
+        n = math.sqrt(dot(a, a))
+        return tuple(x / n for x in a)
+    f = unit(sub(aim, cam))
+    r = unit(cross(f, (0.0, 0.0, 1.0)))
+    d = cross(f, r)
+    sc, ox, oy = 0.85, 20.0, 20.0             # 640 x 480 image -> 544 x 408 svg px
+
+    def px(p):
+        v = sub(p, cam)
+        z = dot(v, f)
+        return ox + sc * (F * dot(v, r) / z + 320), oy + sc * (F * dot(v, d) / z + 240)
+
+    def poly(pts, fill, stroke="none", extra=""):
+        q = " ".join(f"{x:.1f},{y:.1f}" for x, y in map(px, pts))
+        return f'<polygon points="{q}" fill="{fill}" stroke="{stroke}"{extra}/>'
+
+    W, H = 745, 470
     s = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
-         'font-family="Noto Sans, sans-serif" font-size="15">']
-    s.append(f'<rect x="{ox}" y="{oy}" width="{fw:.1f}" height="{fh:.1f}" rx="6" fill="#eef2f7" stroke="#16324f" stroke-width="2.5"/>')
-    # markers on floor and walls, all inside the full frame
-    for mx, my in [(60, 60), (230, 50), (410, 60), (40, 200), (450, 210), (60, 330), (230, 345), (420, 335), (150, 130), (330, 125)]:
-        s.append(f'<rect x="{ox + mx}" y="{oy + my}" width="26" height="26" fill="#1d2733"/>'
-                 f'<rect x="{ox + mx + 7}" y="{oy + my + 7}" width="12" height="12" fill="white"/>')
-    # tracking crop
-    s.append(f'<rect x="{cx:.1f}" y="{cy:.1f}" width="{cw:.1f}" height="{ch:.1f}" fill="#d1495b" fill-opacity="0.12" '
-             f'stroke="#d1495b" stroke-width="3"/>')
-    # ball envelope inside the crop
-    ex, ey = cx + cw / 2, cy + ch / 2
-    s.append(f'<ellipse cx="{ex:.1f}" cy="{ey:.1f}" rx="{cw * 0.40:.1f}" ry="{ch * 0.30:.1f}" fill="none" stroke="#2a9d8f" '
-             'stroke-width="2.5" stroke-dasharray="6 4"/>')
-    s.append(f'<circle cx="{ex + 30:.1f}" cy="{ey + 4:.1f}" r="7" fill="white" stroke="#5b6b7d" stroke-width="1.5"/>')
-    s.append(f'<text x="{ox + fw / 2:.1f}" y="{oy + fh + 26:.1f}" text-anchor="middle" fill="#16324f" font-weight="bold">'
-             'calibration mode · 1640 × 1232 · 62.2° × 48.8° · ≈ 42 fps</text>')
-    s.append(f'<text x="{cx + cw / 2:.1f}" y="{cy - 8:.1f}" text-anchor="middle" fill="#d1495b" font-weight="bold">'
-             'tracking mode · 640 × 480</text>')
-    s.append(f'<text x="{cx + cw / 2:.1f}" y="{cy + ch + 18:.1f}" text-anchor="middle" fill="#d1495b">26.5° × 20.1° · ≈ 103 fps</text>')
-    s.append(f'<text x="{ox + fw + 12:.1f}" y="{ey - 6:.1f}" fill="#2a9d8f" font-weight="bold">ball swing</text>')
-    s.append(f'<text x="{ox + fw + 12:.1f}" y="{ey + 13:.1f}" fill="#2a9d8f">± 300 mm</text>')
-    s.append(f'<text x="{ox + fw + 12:.1f}" y="{oy + 60:.1f}" fill="#1d2733" font-weight="bold">18 markers</text>')
-    s.append(f'<text x="{ox + fw + 12:.1f}" y="{oy + 79:.1f}" fill="#1d2733">75 scan points</text>')
+         'font-family="Noto Sans, Segoe UI, sans-serif" font-size="15">']
+    s.append(f'<rect x="{ox}" y="{oy}" width="{640 * sc}" height="{480 * sc}" fill="white" stroke="#16324f" stroke-width="2.5"/>')
+    panels = {
+        "floor": [(0, 0, 0), (S, 0, 0), (S, S, 0), (0, S, 0)],
+        "wall x": [(S, 0, 0), (S, S, 0), (S, S, S), (S, 0, S)],
+        "wall y": [(0, S, 0), (S, S, 0), (S, S, S), (0, S, S)],
+    }
+    shade = {"floor": "#c9d1db", "wall x": "#dde3ea", "wall y": "#d3dae3"}
+    for k, pts in panels.items():
+        s.append(poly(pts, shade[k], "#5b6b7d", ' stroke-width="1.5"'))
+    h = 45.0
+    loc = [(100, 100), (300, 100), (100, 300), (300, 300)]
+    maps = {"floor": lambda u, v: (u, v, 0.0), "wall x": lambda u, v: (S, u, v), "wall y": lambda u, v: (u, S, v)}
+    for k, m in maps.items():
+        for u, v in loc:
+            s.append(poly([m(u - h, v - h), m(u + h, v - h), m(u + h, v + h), m(u - h, v + h)], "#1d2733"))
+    # ball swing envelope at ball height and the ball at rest
+    amp, L, piv = 155.0, 1000.0, 1150.0
+    ring = [(200 + amp * math.cos(t), 200 + amp * math.sin(t), piv - math.sqrt(L * L - amp * amp))
+            for t in [i * 2 * math.pi / 64 for i in range(64)]]
+    q = " ".join(f"{x:.1f},{y:.1f}" for x, y in map(px, ring))
+    s.append(f'<polygon points="{q}" fill="none" stroke="#2a9d8f" stroke-width="2.5" stroke-dasharray="6 4"/>')
+    bx, by = px((200.0, 200.0, 150.0))
+    rad = sc * F * R / dot(sub((200.0, 200.0, 150.0), cam), f)
+    s.append(f'<line x1="{bx:.1f}" y1="{by:.1f}" x2="{px((200.0, 200.0, 600.0))[0]:.1f}" y2="{oy:.1f}" stroke="#5b6b7d" stroke-width="1"/>')
+    s.append(f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="{rad:.1f}" fill="white" stroke="#5b6b7d" stroke-width="1.5"/>')
+    tx = ox + 640 * sc + 14
+    s.append(f'<text x="{ox + 320 * sc:.1f}" y="{oy + 480 * sc + 24:.1f}" text-anchor="middle" fill="#16324f" font-weight="bold">'
+             'camera 0 · 640 × 480 · ≈ 103 fps — whole cube in view</text>')
+    s.append(f'<text x="{tx:.1f}" y="70" fill="#16324f" font-weight="bold">400 mm cube</text>')
+    s.append(f'<text x="{tx:.1f}" y="90" fill="#16324f">12 markers, 90 mm</text>')
+    s.append(f'<text x="{tx:.1f}" y="230" fill="#2a9d8f" font-weight="bold">ball swing</text>')
+    s.append(f'<text x="{tx:.1f}" y="250" fill="#2a9d8f">± 150 mm</text>')
+    s.append(f'<text x="{tx:.1f}" y="330" fill="#5b6b7d" font-weight="bold">40 mm ball</text>')
+    s.append(f'<text x="{tx:.1f}" y="350" fill="#5b6b7d">≈ 31 px</text>')
     s.append("</svg>")
     return "\n".join(s)
 
@@ -189,35 +221,35 @@ def deck() -> str:
   )
 ]
 
-#slide("Proposed change · ADR-VLT-026", "Calibrate wide, track narrow")[
+#slide("Proposed change · ADR-VLT-026", "Smaller cube, same camera mode")[
   #grid(columns: (1.45fr, 1fr), gutter: 0.5cm,
-    align(center + horizon, image("m4_modes.svg", width: 100%)),
+    align(center + horizon, image("m4_compact.svg", width: 100%)),
     [
       #set text(12pt)
-      *Problem (R-1):* the fast mode crops the sensor; markers and scan points no longer fit.
+      *Problem (R-1):* 640 × 480 at ≈ 103 fps sees only ≈ 26.5° × 20°. The 800 mm cube would need the cameras ≈ 3.2 m away.
       #v(0.3em)
-      *Idea:* same sensor, same 2 × 2 binning — the fast image is just the centre of the full one. Calibrate in the *full mode*, then shift the image centre by (−500, −376) px.
+      *Idea:* shrink the setup instead of the frame rate — a *400 mm cube* with a *40 mm table-tennis ball* fits the fast mode from ≈ 1.6–1.75 m, about where the cameras are today.
       #v(0.3em)
-      #rect(fill: soft, radius: 6pt, inset: 8pt, width: 100%)[#text(11.5pt)[Start: calibrate → galvo scan → arming check (full mode) → *CameraMode* = tracking → switch, ≤ 0.5 px check → track]]
+      #rect(fill: soft, radius: 6pt, inset: 8pt, width: 100%)[#text(11.5pt)[One camera mode for calibration, galvo scan, arming check and tracking — node design and timing stay as approved.]]
     ])
 ]
 
-#slide("Proposed change · ADR-VLT-026", "What changes for the camera node")[
+#slide("Proposed change · ADR-VLT-026", "What changes")[
   #set text(11pt)
-  #table(columns: (0.9fr, 1.4fr, 2fr), stroke: none, inset: (x: 8pt, y: 4.5pt),
+  #table(columns: (1.1fr, 1.3fr, 1.7fr), stroke: none, inset: (x: 8pt, y: 4.5pt),
     fill: (_, y) => if y == 0 { navy } else if calc.odd(y) { soft } else { white },
-    table.header(..([Item], [Now], [Proposed]).map(x => text(fill: white, weight: "bold", x))),
-    [Camera modes], [640 × 480 for everything], [full area for calibration, 640 × 480 for tracking],
-    [camera2 / aim], [(700, 400, 2000) / (400, 400, 400)], [(850, 400, 2350) / (400, 400, 320) for all],
-    [T1 input stage], [13 + 6 = 19 ms], [10 + 10 = 20 ms (rolling readout ≈ 9.1 ms); reserve 4 → 3 ms],
-    [Interfaces], [—], [new *CameraMode* message, control → camera],
-    [Moved camera], [check every 1 s, restart], [check every 500 ms, recalibrates itself and rejoins],
-    [F-VLT-26 (T3)], [spot > 20 mm outside the cube], [also *spot lost*: 3 frames without spot while the ball is seen → laser off ≤ 100 ms],
+    table.header(..([Item], [Approved (Gate 2)], [Proposed]).map(x => text(fill: white, weight: "bold", x))),
+    [Cube / ball], [800 mm / 50 mm], [*400 mm / 40 mm* table-tennis ball],
+    [Release (NF-VLT-1)], [100 … 300 mm, ≤ 1 m/s], [*100 … 150 mm*, ≈ 0.5 m/s],
+    [Cameras], [up to (700, 400, 2000) mm], [≤ 1.8 m high, all aim at (200, 200, 200); ball 28–34 px],
+    [Markers / scan points], [18 × 140 mm / 75], [12 × 90 mm / 27, each seen by ≥ 2 cameras],
+    [Galvo angle], [≈ 12.8° → needs an amplifier], [≈ 6.2° → fits the DAC range (±8.9°)],
+    [Error budget (NF-VLT-35)], [25 mm vs 25 mm radius], [≈ 17 mm vs 20 mm radius (estimate)],
   )
   #v(0.15em)
   #grid(columns: (1fr, 1fr), gutter: 0.45cm,
-    rect(fill: soft, radius: 6pt, inset: 8pt, width: 100%)[#text(11.5pt)[*Unchanged:* 3 cameras, 800 mm cube, 18 markers, 75 scan points — no change for the laser team.]],
-    rect(fill: rgb("#fbebeb"), radius: 6pt, inset: 8pt, width: 100%)[#text(11.5pt)[*Status: proposed.* Needs team review; F-VLT-26 needs the sponsor. Report keeps the approved design until then.]],
+    rect(fill: soft, radius: 6pt, inset: 8pt, width: 100%)[#text(11.5pt)[*Unchanged:* camera mode 640 × 480, T1 budget 19 + 4 + 1 ms, all messages, node design and tests.]],
+    rect(fill: rgb("#fbebeb"), radius: 6pt, inset: 8pt, width: 100%)[#text(11.5pt)[*Status: proposed.* The sponsor approves NF-VLT-1 and NF-VLT-35. The report keeps the approved design until then.]],
   )
 ]
 """.replace("__NL__", str(n_l)).replace("__NI__", str(n_i)).replace("__NT__", str(n_t)))
@@ -226,8 +258,8 @@ def deck() -> str:
 
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    svg = OUT_DIR / "m4_modes.svg"
-    svg.write_text(modes_svg(), encoding="utf-8")
+    svg = OUT_DIR / "m4_compact.svg"
+    svg.write_text(compact_svg(), encoding="utf-8")
     stem = f"Slides_M4_CameraNode_{TEAM.replace(' ', '_')}"
     typ, pdf = OUT_DIR / f"{stem}.typ", OUT_DIR / f"{stem}.pdf"
     typ.write_text(deck(), encoding="utf-8")
