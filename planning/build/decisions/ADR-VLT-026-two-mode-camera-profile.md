@@ -1,8 +1,8 @@
-# ADR-VLT-026 — Two camera modes: wide calibration mode, narrow tracking mode
+# ADR-VLT-026 — Camera field of view: two camera modes (option A) or a smaller setup (option B)
 
-- **Status:** proposed · 2026-12-02 · camera team; change request against the requirements approved at Gate 2 (2026-11-19). Open points (a) and (b) settled 2026-12-02 on the recommendations (see "Decisions on the open points"); the F-VLT-26 change still needs the sponsor's approval, the whole ADR the team's review, before the concept is revised.
+- **Status:** proposed · 2026-12-02 · camera team; change request against the requirements approved at Gate 2 (2026-11-19), with two options for the sponsor. **Option A** keeps the approved setup and adds a second camera mode; its open points (a) and (b) were settled 2026-12-02 on the recommendations (see "Decisions on the open points"). **Option B** shrinks the setup to a 400 mm cube with a 40 mm table-tennis ball and keeps one camera mode; it changes the operating envelope of NF-VLT-1. The sponsor chooses A or B; the team reviews the whole ADR before the concept is revised.
 - **Feature:** VLT
-- **Would resolve (if accepted):** risk R-1 / finding A-5 (field of view of the fast mode). Amends ADR-VLT-016 (camera 2 position, aim point), ADR-VLT-020 (camera profile, field-of-view rule, pose check), ADR-VLT-021 (T1 input stage) and ADR-VLT-017 (calibration time includes the mode switch).
+- **Would resolve (if accepted):** risk R-1 / finding A-5 (field of view of the fast mode). Option A amends ADR-VLT-016 (camera 2 position, aim point), ADR-VLT-020 (camera profile, field-of-view rule, pose check), ADR-VLT-021 (T1 input stage) and ADR-VLT-017 (calibration time includes the mode switch). Option B amends ADR-VLT-016 (whole geometry), ADR-VLT-020 (markers, camera positions), ADR-VLT-022 (error budget) and ADR-VLT-015 (galvo angle; no amplifier needed).
 - **Machine-readable baseline:** ../VLT/camera-profile.json (to be updated after acceptance)
 
 ## Context
@@ -19,7 +19,9 @@ Ideal-geometry checks (pinhole model, no distortion, ball as a 25 mm sphere over
 
 Both modes use the same sensor, lens and 2 × 2 binning, so a calibration made in the wide mode converts exactly to the narrow mode.
 
-## Decision
+The other way out is a smaller setup that fits the narrow view as a whole: a 400 mm cube fits the 640 × 480 mode from about the current camera distances (≈ 1.6–1.75 m). Option B below works this out with a 40 mm table-tennis ball, which is standard and easy to buy.
+
+## Option A — two camera modes (800 mm cube, 50 mm ball)
 
 ### 1. Two image modes per camera
 
@@ -87,7 +89,7 @@ Startup: exposure settling ≤ 5 s + calibration + mode switch (≈ 0.5–1 s, t
 
 The ball detector masks the image areas of the known markers in the tracking mode, so a white marker margin is never taken for the ball and the ball in front of a margin does not produce a false blob. The masked area is subtracted from the visibility statistics of NF-VLT-32.
 
-## Requirement changes requested
+## Requirement changes requested (option A)
 
 Wording to be finalised in the concept revision; IDs unchanged.
 
@@ -103,7 +105,7 @@ Wording to be finalised in the concept revision; IDs unchanged.
 
 Unchanged: NF-VLT-1, NF-VLT-18 (only its stage budget changes in the architecture), F-VLT-1/2/7/11/13/31/42/44 (F-VLT-44 gains the image mode through F-VLT-24).
 
-## Decisions on the open points (2026-12-02)
+## Decisions on the open points of option A (2026-12-02)
 
 **(a) Spot outside the cube (F-VLT-26, T3): fast "spot-lost" rule — chosen; sponsor approval pending.** In the tracking mode the cameras see little beyond the ball envelope; a spot more than 20 mm outside the cube is usually not seen at all and would be caught only by F-VLT-42 (no measurable spot) after ≤ 600 ms instead of ≤ 100 ms. F-VLT-9 (galvo clamps every aim to the cube) makes this a hardware fault, but the reaction time must not degrade.
 
@@ -113,14 +115,97 @@ Rejected: accepting F-VLT-42's ≤ 600 ms as the backstop (slower reaction to a 
 
 **(b) Recalibration of a moved camera: automatic — chosen (team).** The moved camera recalibrates in the calibration mode and rejoins per F-VLT-44 without a restart (§5). Repeated movement is visible in the diagnostics (`camera_moved` per event); while it is absent, F-VLT-11 governs tracking. Rejected: recalibration only after a restart (needs an operator, the camera stays absent until then).
 
+## Option B — smaller setup: 400 mm cube, 40 mm ball, one camera mode
+
+The whole setup shrinks so that every camera sees the whole cube in the 640 × 480 mode. Same three cameras, same camera mode for everything, same timing; no mode switch, no CameraMode message, no spot-lost rule. Ideal-geometry checks (pinhole, no distortion) gave the values below.
+
+### B1. Installation
+
+| Item | Approved (Gate 2) | Option B |
+| --- | --- | --- |
+| Cube (floor + two far walls) | 800 mm | **400 mm** |
+| Ball | 50 mm, matte white | **40 mm table-tennis ball**, matte white (standard size, ≈ 2.7 g, easy to buy) |
+| Pendulum | 1000 mm, rest (400, 400, 300), pivot (400, 400, 1300) | 1000 mm, rest **(200, 200, 150)**, pivot **(200, 200, 1150)**; bridge cross-member along y at x = 200, ≤ 40 mm wide |
+| Release (NF-VLT-1) | 100 … 300 mm | **100 … 150 mm** (≤ 155 mm keeps 25 mm clearance to the walls) |
+| Peak speed / acceleration | ≈ 0.94 m/s / ≈ 2.9 m/s² | **≈ 0.49 m/s / ≈ 1.5 m/s²** |
+
+### B2. Cameras: one mode, whole cube in view
+
+| Camera | Position (x, y, z), mm | Aim, mm | Cube in image (u; v) | Ball |
+| --- | --- | --- | --- | --- |
+| 0 | (−1440, 200, 810) | (200, 200, 200) | 138 … 502; 53 … 454 | 28–34 px |
+| 1 | (200, −1440, 810) | (200, 200, 200) | 138 … 502; 53 … 454 | 28–34 px |
+| 2 | (490, −240, 1760) | (200, 200, 200) | 93 … 512; 64 … 467 | 31–34 px |
+
+All three use 640 × 480 at ≈ 103 fps; ≈ 1.3 mm per pixel at 1.75 m. Camera 2 looks from slightly −y so that the markers on the far y wall are not seen edge-on (directly above at y = 200 they shrink to 8 px). Its sight lines to the ball cross the bridge height (z = 1150 mm) at x ≥ 313 mm, well clear of the bridge (ends at x = 220). Camera pair angles stay ≥ 54°.
+
+### B3. Markers, scan points, arming check
+
+- **12 markers** (DICT_4X4_50), 4 per panel, coded square **90 mm** + 15 mm white margin (120 mm overall), local centres (100, 100), (300, 100), (100, 300), (300, 300) on floor, far x wall and far y wall. Cameras 0 and 1 see 4 complete markers on each of the 3 planes, camera 2 on floor and far y wall; shortest marker side ≥ 19 px (≥ 12 px required). F-VLT-12's rule (≥ 4 on ≥ 2 planes) holds unchanged.
+- **Galvo scan:** u/v ∈ {20, 200, 380} mm on each panel, 27 points, clear of the marker pads; all 27 seen by ≥ 2 cameras.
+- **Arming check points:** (380, 200, 0), (400, 200, 380), (380, 400, 200) — scan-grid points on grey areas, each seen by ≥ 2 cameras.
+
+### B4. Galvo (laser team)
+
+Galvo at (−1600, −1600, 2000) mm, aim (200, 200, 200), same distance to the cube centre as today (≈ 3.1 m). The largest axis-to-corner angle is ≈ 6.2°; with the 10 % margin of NF-VLT-32 it needs ≥ 6.9° usable half-angle, **within the unamplified DAC range of ±8.9° (ADR-VLT-015)**, so the amplifier question of ADR-VLT-015 disappears. To be confirmed by the laser team.
+
+### B5. Accuracy (NF-VLT-35, ADR-VLT-022)
+
+The hit target shrinks from 25 mm to **20 mm** radius, so the joint aiming error must be ≈ 18 mm (p95) instead of 23 mm. Estimates, to be re-derived in ADR-VLT-022:
+
+| Component (p99) | Approved | Option B (estimate) | Why |
+| --- | --- | --- | --- |
+| Perception | 10 mm | ≈ 6 mm | ≈ 1.3 mm/px instead of ≈ 2.2 mm/px for a 45° view at 640 px |
+| Prediction and timing | 8 mm | ≈ 4 mm | half the speed and acceleration over the same 45 ms |
+| Galvo placement | 5 mm | 5 mm | angular error, same galvo distance |
+| Reserve | 2 mm | 2 mm | |
+| **Sum** | **25 mm** vs 25 mm radius | **≈ 17 mm** vs 20 mm radius | |
+
+### B6. Requirement changes (option B)
+
+| Requirement | Change |
+| --- | --- |
+| **NF-VLT-1** | ball "≈ 4 cm (table-tennis ball)"; release "100 … 150 mm"; speed ≤ 500 mm/s, acceleration ≤ 1500 mm/s². **Sponsor decision** (operating envelope of OQ-14). |
+| **NF-VLT-35** | joint aiming error against the 20 mm ball radius; component values per B5. **Sponsor decision.** |
+| **F-VLT-7** | unchanged text; runs start above 100 mm, so releases use 100 … 150 mm. |
+| **F-VLT-12, F-VLT-13, F-VLT-31, NF-VLT-32** | unchanged text; geometry values per B3. |
+| **F-VLT-26** | unchanged (20 mm outside the cube); the cameras see the whole cube as in the approved design. |
+| **NF-VLT-21** | unchanged text; re-record after the setup change (as it requires). |
+
+### B7. Risks of option B
+
+- **Light ball (≈ 2.7 g):** air damping shortens runs, and drafts move the ball; the prediction does not assume a pendulum (F-VLT-4), but runs are shorter and noisier. Check with recorded swings.
+- **Small releases by hand:** 100 … 150 mm leaves a narrow window above F-VLT-7's 100 mm start threshold.
+- **Ball surface:** table-tennis balls are slightly glossy; check spot and ball contrast (OQ-7) with the real ball.
+- **Smaller demo:** ±15 cm swing instead of ±30 cm.
+
+## Choosing between option A and option B
+
+| | Option A: two camera modes | Option B: 400 mm cube, 40 mm ball |
+| --- | --- | --- |
+| Requirement meaning | kept; wording changes only | operating envelope halved, smaller hit target |
+| Sponsor decides | F-VLT-26 spot-lost rule | NF-VLT-1 envelope, NF-VLT-35 budget |
+| Camera node | two modes, calibration transfer, CameraMode, pose check 500 ms | unchanged: one mode, approved timing (19 + 4 + 1 ms) |
+| Control node | CameraMode, per-mode calibrations, spot-lost rule | unchanged |
+| Laser team | unchanged | new galvo position, 27 scan points, new check points; no amplifier needed |
+| Mechanics | camera 2 at ≈ 2.4 m | new 400 mm frame and bridge; all cameras ≤ 1.8 m |
+| T1 reserve | 3 ms | 4 ms (unchanged) |
+
+**Team recommendation:** option B if the sponsor accepts the ±15 cm envelope — it removes a mode switch, a message, a safety rule and the amplifier question; otherwise option A.
+
 ## Alternatives considered
 
 - **640 × 480 for everything with cameras ≈ 3 m away** so the whole cube fits: impractical in the room, and the ball shrinks to ≈ 20 px.
 - **Full-area mode for tracking** (≈ 42 fps): frame period ≈ 24 ms, T1 can't meet 45 ms.
 - **Wider lens** (IMX219 M12 board with ≈ 1.4 mm lens, or Camera Module 3 Wide): changes the given camera; not needed if this decision holds.
-- **Smaller layout: markers and scan points moved into the narrow view** (60 mm markers around the envelope): camera 2 finds only floor-corner markers outside the envelope (one plane), so the calibration rule of F-VLT-12 fails without offline intrinsics; also changes the galvo scan and arming check. Rejected in favour of this decision, which keeps the laser-team interfaces unchanged.
+- **800 mm cube, markers and scan points moved into the narrow view** (60 mm markers around the envelope): camera 2 finds only floor-corner markers outside the envelope (one plane), so the calibration rule of F-VLT-12 fails without offline intrinsics; also changes the galvo scan and arming check. Rejected in favour of options A and B.
+- **Two cameras and a 600 mm cube** (ADR-VLT-025 on branch `feature/hw4`): loses the one-camera fault tolerance of F-VLT-11/NF-VLT-23 and relies on a sensor mode (1536 × 864) the IMX219 does not have.
 
 ## Consequences
+
+**Option B:** camera node and control node keep the approved design (one mode, 19 + 4 + 1 ms, pose check 1 s); the laser team re-does galvo position, scan grid and check points; integration builds a 400 mm frame and bridge; NF-VLT-21's reference data set is recorded with the new setup; ADR-VLT-022 re-derives the error budget. Documents to revise: concept §5 (NF-VLT-1, NF-VLT-35), §6/§11 geometry values, camera-profile.json, ADR-VLT-015/016/020/022 status notes, M4 camera node report (instances, markers, R-1 row).
+
+**Option A:**
 
 - R-1 / A-5 is resolved by design if the bench check confirms the reported modes, the crop offset and the 0.5 px transfer check (CN-I1, extended).
 - **Camera team:** FrameSource handles both modes, the transfer and the mode switch; pose check every 500 ms; detector masks markers. Node tests change: CN-I1 (both modes, crop offset, transfer check), CN-T2 (readout ≤ 10 ms, input stage ≤ 20 ms), CN-T8 (≤ 10 s including the switch), new logic tests for the transfer and the CameraMode handling.
@@ -133,4 +218,4 @@ Rejected: accepting F-VLT-42's ≤ 600 ms as the backstop (slower reaction to a 
 
 ## Traces to
 
-F-VLT-3/9/11/12/13/24/26/27/31/42/43/44, NF-VLT-1/18/21/32/35, ADR-VLT-016/017/020/021, R-1, A-5
+F-VLT-3/4/7/9/11/12/13/24/26/27/31/42/43/44, NF-VLT-1/18/21/32/35, ADR-VLT-015/016/017/020/021/022/025, OQ-7, OQ-14, R-1, A-5
