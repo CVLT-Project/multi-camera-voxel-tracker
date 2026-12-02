@@ -1,4 +1,4 @@
-# ADR-VLT-025 — Two camera modes: wide calibration mode, narrow tracking mode
+# ADR-VLT-026 — Two camera modes: wide calibration mode, narrow tracking mode
 
 - **Status:** proposed · 2026-12-02 · camera team; change request against the requirements approved at Gate 2 (2026-11-19). Open points (a) and (b) settled 2026-12-02 on the recommendations (see "Decisions on the open points"); the F-VLT-26 change still needs the sponsor's approval, the whole ADR the team's review, before the concept is revised.
 - **Feature:** VLT
