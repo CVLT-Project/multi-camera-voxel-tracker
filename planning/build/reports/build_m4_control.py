@@ -482,7 +482,7 @@ TESTS_T = [
 
 STUBS = [
     ["CameraNodeSim ×3 with Scenario", "the three camera nodes", "Observation per simulated frame and CameraCalibration every 500 ms over UDP, from a scenario or a recording; faults: late, missing, malformed, duplicate, reordered, session restart, clock offset, sync loss", "camera team (S1)", "CTL-L-05, CTL-I-01, CTL-I-11, CTL-T-03 … 09"],
-    ["GalvoNodeSim", "the galvo node", "receives Targets through the real TargetGuard and LaserPolicy, records them, answers GalvoStatus on each applied target and ≥ every 50 ms; never drives a laser; faults: restart, silent status, kill switch pressed", "laser team (S1)", "CTL-I-02, CTL-I-03, CTL-I-10, CTL-T-08, CTL-T-10, CTL-T-13"],
+    ["GalvoNodeSim", "the galvo node", "receives Targets through the galvo node's own target-acceptance and laser logic, records them, answers GalvoStatus on each applied target and ≥ every 50 ms; never drives a laser; faults: restart, silent status, kill switch pressed", "laser team (S1)", "CTL-I-02, CTL-I-03, CTL-I-10, CTL-T-08, CTL-T-10, CTL-T-13"],
     ["SimClock", "ptp4l and the clocks", "settable shared and monotonic time, offset, sync loss, status age, clock steps (monotonic never steps)", "control team (S1)", "all CTL-L tests"],
     ["In-memory StateLink pair with fault wrapper", "UDP and the network", "loopback or in-process channel; drop, delay, duplicate, reorder, corrupt", "control team (S1)", "CTL-L-03, CTL-L-24"],
     ["Replay", "the whole environment of the step", "runs ControlNode.step offline on the reference data set or a session recording with SimClock and a fault schedule; compares decisions", "control team (S1)", "CTL-L-04, -07, -21, -24"],
@@ -497,13 +497,107 @@ RISKS = [
     ["CTL-R03", "Finding A-4: the machine-readable schemas of Target and GalvoStatus are not yet updated with the envelope fields, purpose, t_created_ns and sync state.", "Update before S1; contract tests CTL-L-03 against them.", "control team"],
     ["CTL-R04", "The MonitorMessage kinds and payloads are proposed; the review of all three teams is pending.", "Review before S7; this report uses the proposed fields.", "control team (owner of the monitor)"],
     ["CTL-R05", "Software-timestamped PTP over the USB-attached Ethernet of the Pi 3 may exceed 0.5 ms offset under maximum monitoring load (NF-VLT-20).", "CTL-I-04 in S2; lever: lower monitoring rates, shorter sync interval.", "control team"],
-    ["CTL-R06", "The owner of `deploy/` (node image and setup scripts) is not yet named; the procedure in this report is the control team's part only.", "Name the owner before S8.", "control team, laser team and camera team together"],
+    ["CTL-R06", "The owner of `deploy/` (node image and setup scripts) is not yet named; the procedure in this report is the control team's part only.", "The control team brings the decision on the owner to the team before S8; until then it keeps the control-node part.", "control team"],
     ["CTL-R07", "Finding A-3: `laser_switch_off_delay_ms` = 8 ms is an estimate from datasheets. It sets the F-VLT-16 window used by the control node.", "Value supplied by the laser team; CTL-L-14 runs with the delivered value.", "laser team (value), control team (use)"],
     ["CTL-R08", "The control node is a single point of failure (redundant control node deferred). A crash ends tracking: laser off by the galvo node's target timeout ≤ 110 ms; restart and re-arming needed.", "Accepted residual; CTL-I-10 shows the safe restart.", "control team"],
     ["CTL-R09", "Upstream risk R-1/A-5: if the camera mode delivers < 80 fps, the 19 ms input stage and the 25 ms observation-age limit no longer fit.", "Camera bench check in S2; a failure is a change request that also changes the ValidityGate limits.", "camera team (control team affected)"],
     ["CTL-R10", "GPIO of the control trace pin and its wiring to the analyzer are not fixed.", "Fix with the laser team before S2 (wiring profile A, channel 2).", "control team (with laser team)"],
     ["CTL-R11", "SD-card write stalls can fill the log and recording queues.", "Bounded queues drop and count; CTL-I-09 shows the loop is not affected.", "control team"],
 ]
+
+
+# --------------------------------------------------------------------------- referenced IDs
+
+def ids_in(text: str, prefix: str) -> set:
+    """IDs like F-VLT-22, F-VLT-22/23 or ADR-VLT-005/018 in plain text, expanded."""
+    out = set()
+    for m in re.finditer(r"(?<![\w-])(" + prefix + r")-VLT-(\d+)((?:/\d+)*)", text):
+        for n in [m.group(2)] + [x for x in m.group(3).split("/") if x]:
+            out.add(f"{m.group(1)}-VLT-{int(n)}" if prefix != "ADR" else f"ADR-VLT-{int(n):03d}")
+    return out
+
+
+def plain_text(html_text: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", " ", html_text))
+
+
+def req_key(rid: str):
+    return (rid.startswith("NF"), int(rid.split("-")[-1]))
+
+
+def referenced_reqs(html_text: str, reqs: dict) -> list:
+    """Every requirement the report cites, closed over the requirement texts it copies."""
+    text = plain_text(html_text)
+    todo = ids_in(text, "F") | ids_in(text, "NF")
+    done = set()
+    while todo:
+        rid = todo.pop()
+        if rid in done:
+            continue
+        if rid not in reqs:
+            raise SystemExit(f"report cites {rid}, which is not in the concept")
+        done.add(rid)
+        r = reqs[rid]
+        cited = " ".join((r["text"], r["reason"], r["acc"]))
+        todo |= (ids_in(cited, "F") | ids_in(cited, "NF")) - done
+    return sorted(done, key=req_key)
+
+
+FINDINGS = {
+    "A-1": "target expiry vs. fusion period: expiry = min(t_place + fusion period + g, oldest source + 45 ms); the prediction error at the 45 ms horizon must be shown ≤ 8 mm in S1 (accepted at Gate 2)",
+    "A-2": "galvo-hang watchdog backstop has no reserve; the fast path meets the 1 s deadline (accepted)",
+    "A-3": "laser switch-off delay: key `laser_switch_off_delay_ms`, 8 ms estimated from datasheets, no optical measurement (accepted as estimate)",
+    "A-4": "message fields missing in the machine-readable schemas (Observation stage stamps, Target and GalvoStatus envelope, purpose, t_created_ns, sync state); to be added before S1 (accepted)",
+    "A-5": "camera mode: field of view vs. ≥ 80 fps not confirmed; bench check in S2 (tracked open item, same as R-1)",
+    "A-6": "Python timing of detection and galvo output not yet measured; bench checks in S2/S3 (tracked open item, same as R-2)",
+    "A-7": "diagnostics after a late laptop connect: periodic diagnostics summary every 1 s (fixed)",
+    "A-8": "overlay timing: overlay matched to the image by exposure time (fixed)",
+}
+RISKS_M3 = {
+    "R-1": "M3 risk: the given camera may not reach ≥ 80 fps with the needed field of view, so T1 input may exceed its budget (owner: camera team)",
+    "R-2": "M3 risk: Python timing of the galvo output stream and of camera detection (owner: laser team)",
+}
+OQS = {
+    "OQ-1": "camera hardware — resolved: Raspberry Pi Camera Module v2.1 on Raspberry Pi 3 Model B+",
+    "OQ-3": "cube size and clamp envelope — resolved: 800 × 800 × 800 mm cube",
+    "OQ-4": "facts of the galvo set (wiring, usable angle, angle per volt, step response) — resolved: measured on the bench by the laser team",
+    "OQ-6": "laser safety — resolved by NF-VLT-2",
+    "OQ-7": "ball and background colour — resolved: matte white ball, matte grey floor and walls",
+    "OQ-8": "redundant control node — resolved: deferred",
+    "OQ-11": "re-arming after faults — resolved by ADR-VLT-007",
+    "OQ-12": "numeric validity limits (age, skew, horizon, sync age, fusion period, g) — resolved: the limits of section 2.7",
+    "OQ-13": "calibration procedure and conventions — resolved by ADR-VLT-012",
+    "OQ-14": "combined error budget — resolved: perception 10 mm, prediction and timing 8 mm, galvo 5 mm, reserve 2 mm (p99)",
+}
+
+
+def abbreviations(body: str) -> str:
+    """Explain every slice, finding, risk, open-question and decision ID the report uses."""
+    text = plain_text(body)
+    concept = concept_text()
+    rows = [["CTL-L-nn, CTL-I-nn, CTL-T-nn", "node tests of this report: logic, I/O, timing on the target (section 5)"],
+            ["CTL-Rnn", "open points and risks of this node (section 7)"]]
+    slices = {r[0]: r for r in m3.table_rows(m2.section(concept, "### Vertical slices"))}
+    for sid in sorted(set(re.findall(r"\bS[1-8]\b", text))):
+        r = slices[sid]
+        rows.append([sid, f"implementation step (vertical slice) “{r[1]}”" + (f", built after {r[3]}" if r[3] != "—" else "")])
+    for fid in sorted(set(re.findall(r"\bA-\d\b", text)), key=lambda x: int(x[2:])):
+        rows.append([fid, "finding of the M3 consistency review: " + FINDINGS[fid]])
+    for rid in sorted(set(re.findall(r"\bR-\d\b", text))):
+        rows.append([rid, RISKS_M3[rid]])
+    for oq in sorted(set(re.findall(r"\bOQ-\d+\b", text)), key=lambda x: int(x[3:])):
+        if oq not in OQS:
+            raise SystemExit(f"no explanation for {oq}")
+        rows.append([oq, "open question of the requirements phase: " + OQS[oq]])
+    titles = {}
+    for fpath in sorted((HERE.parent / "decisions").glob("ADR-VLT-*.md")):
+        ident, _, name = fpath.read_text(encoding="utf-8").splitlines()[0].lstrip("# ").partition(" — ")
+        titles[ident.strip()] = name.strip()
+    for adr in sorted(ids_in(text, "ADR")):
+        note = {"ADR-VLT-008": " (the T1 bound was changed to p99 ≤ 45 ms from the physical change in the transaction review, NF-VLT-18)"}.get(adr, "")
+        rows.append([adr, "architecture decision: " + titles[adr] + note])
+    return ("<h2>IDs and abbreviations</h2>" + p("Every ID used in this report besides the requirement IDs (requirement texts in Appendix A).")
+            + table(["ID", "Meaning"], rows, cls="small", widths=[22, 78]))
 
 
 # --------------------------------------------------------------------------- document
@@ -552,13 +646,22 @@ pre { font-family: 'DejaVu Sans Mono', monospace; font-size: 6.9pt; background: 
 """
 
 
+def other_node(s: str) -> str:
+    """Other nodes are named only by node name: drop their module names from a stage cell."""
+    if ":" in s:
+        return s.split(":", 1)[0]
+    for mod, node in (("LaserGuard", "galvo node"), ("DAC → driver → mirrors", "galvo node: DAC → driver → mirrors")):
+        s = s.replace(mod, node)
+    return s
+
+
 def chain_table(name: str, rows: list, end_row: list) -> str:
     out = []
     for r in rows:
         if not r[0].strip():
             continue
         mine = "control node" in r[2]
-        cells = [r[0], r[1], r[2], r[4], r[5], r[6]]
+        cells = [r[0], r[1], r[2] if mine else other_node(r[2]), r[4], r[5], r[6]]
         tds = "".join(f"<td>{cc(c)}</td>" for c in cells)
         out.append(f'<tr class="{"mine" if mine else ""}">{tds}</tr>')
     end = f'<tr><td></td><td colspan="4"><b>end to end</b></td><td>{cc(end_row[6])}</td></tr>'
@@ -616,6 +719,7 @@ carries the IDs it traces to. The tests are specified here; none of them is repo
 <li>Appendix A — requirement texts</li><li>Appendix B — requirement-to-test coverage</li>
 <li>Appendix C — message examples</li></ol>
 """)
+    h.append("__ABBREV__")
     h.append("<h2>Terms used in this report</h2>")
     terms = [
         ["shared clock", "the PTP time all nodes follow; the control node is its grandmaster; int64 ns"],
@@ -730,11 +834,15 @@ carries the IDs it traces to. The tests are specified here; none of them is repo
     h.append(table(["Message / signal", "Dir.", "Peer (transport)", "Content", "Rate, size"], msgs, widths=[14, 7, 18, 39, 22]))
     h.append(p("**Sensors and actuators.** The control node has none: no camera, no DAC, no laser or kill-switch wiring. Its only electrical signal is the trace pin for the independent timing measurement. The physical effects it controls (laser on/off and the aim) are produced by the galvo node from the Target; the effects it observes come from the camera nodes as Observations. Local resources: the microSD card (configuration, marker map, camera profile, galvo calibration file; event log and session recording, both bounded).") + refs(["NF-VLT-29", "F-VLT-29", "F-VLT-32"]))
     h.append("<h2>3.2 Envelope fields of every loop message</h2>")
-    h.append(table(["Field", "Type", "Range / meaning"], [[r[0], r[1], cc(r[2])] for r in envelope_rows(text)], raw=False, widths=[18, 12, 70]))
+    h.append(table(["Field", "Type", "Range / meaning"], [[md(r[0]), md(r[1]), cc(r[2])] for r in envelope_rows(text)], raw=True, widths=[18, 12, 70]))
     h.append(p("Sequence numbers are uint32 per sender session: n is newer than last iff 0 < (n − last) mod 2³² < 2³¹; equal is a duplicate; the half range is rejected. A new `session_id` is adopted and reported, never treated as permission to re-arm.") + refs(["F-VLT-23", "F-VLT-17"]))
 
     h.append("<h2>3.3 Target (sent)</h2>")
     trows = [[r[0], r[1], r[2]] for r in m3.message_fields(text, "Target")]
+    # the concept row still says "zero for the constant-velocity model"; the approved
+    # Predictor is constant-acceleration (F-VLT-4, ADR-VLT-011), so state what is sent
+    trows = [[a, b, "mm/s² at `t_place_ns` from the constant-acceleration prediction (F-VLT-4)"] if a == "`acceleration`" else [a, b, c]
+             for a, b, c in trows]
     trows += [["`purpose`", "`enum`", "TRACK, SCAN (galvo scan), CHECK (arming check), IDLE (laser off, keeps the galvo timeout fed)"],
               ["`t_created_ns`", "`int64`", "shared-clock time the Target was built (stage stamp, F-VLT-39)"]]
     h.append(table(["Field", "Type", "Range / meaning"], [[a, b, m3.clean(c)] for a, b, c in trows], widths=[20, 22, 58]))
@@ -849,10 +957,22 @@ carries the IDs it traces to. The tests are specified here; none of them is repo
     h.append(table(["ID", "Open point / risk", "Check or next step", "Owner"], RISKS, widths=[8, 46, 32, 14]))
     h.append("</section>")
 
+    # ---------------------------------------------------------------- appendix C
+    tail = []
+    tail.append('<section class="chapter"><h1>Appendix C — message examples</h1>')
+    tail.append(p("Schema version 1, as sent on the wire. Hashes and session IDs are example values."))
+    for name, note, title in (("Target", "", "Target (sent)"), ("GalvoStatus", "", "GalvoStatus (received)"),
+                              ("Observation", "", "Observation (received)"),
+                              ("MonitorMessage", "kind `status`, control node", "MonitorMessage, kind status"),
+                              ("MonitorMessage", "kind `slot`", "MonitorMessage, kind slot"),
+                              ("MonitorMessage", "kind `event`, control node", "MonitorMessage, kind event")):
+        tail.append(f"<h3>{e(title)}</h3><pre>{e(example(text, name, note))}</pre>")
+    tail.append("</section>")
+
     # ---------------------------------------------------------------- appendix A
     h.append('<section class="chapter"><h1>Appendix A — requirement texts</h1>')
-    h.append(p("Copied unchanged in meaning from the approved requirements (Gate 1, changed at Gate 2). Every requirement this report refers to is listed."))
-    used = sorted(set(REQS) | {r for t in tests for r in t[2]}, key=lambda x: (x.startswith("NF"), int(x.split("-")[-1])))
+    h.append(p("Copied unchanged in meaning from the approved requirements (Gate 1, changed at Gate 2). Every requirement this report refers to is listed, including those cited inside the copied texts."))
+    used = referenced_reqs("".join(h) + "".join(tail), reqs)
     arows = []
     for rid in used:
         r = reqs[rid]
@@ -863,28 +983,25 @@ carries the IDs it traces to. The tests are specified here; none of them is repo
     # ---------------------------------------------------------------- appendix B
     h.append('<section class="chapter"><h1>Appendix B — requirement-to-test coverage</h1>')
     cov = {rid: [t[0] for t in tests if rid in t[2]] for rid in used}
-    brows = [[rid, ", ".join(cov[rid]) if cov[rid] else "—", REQS.get(rid, ("", ""))[0] or "test only"] for rid in used]
+    brows = [[rid, ", ".join(cov[rid]) if cov[rid] else "—", REQS.get(rid, ("", ""))[0] or ("test only" if cov[rid] else "context")] for rid in used]
     h.append(table(["Requirement", "Node tests", "Role"], brows, widths=[14, 72, 14]))
     uncovered = [rid for rid in used if not cov[rid]]
     if uncovered:
-        h.append(p("Not covered by a control-node test (checked by inspection, by the other nodes or jointly in S8): " + ", ".join(uncovered) + ". " + "; ".join(f"{rid}: {INSPECT.get(rid, 'joint system acceptance in S8')}" for rid in uncovered) + "."))
+        mine_unc = [r for r in uncovered if r in REQS]
+        ctx = [r for r in uncovered if r not in REQS]
+        if mine_unc:
+            h.append(p("Served by the control node but not checked by a control-node test (checked by inspection or jointly in S8): " + "; ".join(f"{rid}: {INSPECT.get(rid, 'joint system acceptance in S8')}" for rid in mine_unc) + "."))
+        if ctx:
+            h.append(p("Cited for context only (requirements of other nodes, tested by their owners): " + ", ".join(ctx) + "."))
     h.append("</section>")
 
-    # ---------------------------------------------------------------- appendix C
-    h.append('<section class="chapter"><h1>Appendix C — message examples</h1>')
-    h.append(p("Schema version 1, as sent on the wire. Hashes and session IDs are example values."))
-    for name, note, title in (("Target", "", "Target (sent)"), ("GalvoStatus", "", "GalvoStatus (received)"),
-                              ("Observation", "", "Observation (received)"),
-                              ("MonitorMessage", "kind `status`, control node", "MonitorMessage, kind status"),
-                              ("MonitorMessage", "kind `slot`", "MonitorMessage, kind slot"),
-                              ("MonitorMessage", "kind `event`, control node", "MonitorMessage, kind event")):
-        h.append(f"<h3>{e(title)}</h3><pre>{e(example(text, name, note))}</pre>")
-    h.append("</section>")
-
+    h.extend(tail)
+    body = "".join(h)
+    body = body.replace("__ABBREV__", abbreviations(body), 1)
     css = CSS.replace("__TEAM__", team.replace('"', "'")).replace("__DATE__", REPORT_DATE)
     doc = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{e(team)} - {MILESTONE} - {NODE}</title>'
-           f"<style>{css}</style></head><body>{''.join(h)}</body></html>")
-    info = {"tests": len(tests), "requirements": len(used), "uncovered": uncovered}
+           f"<style>{css}</style></head><body>{body}</body></html>")
+    info = {"tests": len(tests), "requirements": len(used), "uncovered": uncovered, "listed": set(used)}
     return doc, info
 
 
@@ -915,6 +1032,13 @@ def check(doc: str, info: dict) -> None:
     ids = [t[0] for t in TESTS_L + TESTS_I + TESTS_T]
     if len(ids) != len(set(ids)):
         problems.append("duplicate test IDs")
+    txt = plain_text(doc)
+    cited = ids_in(txt, "F") | ids_in(txt, "NF")
+    if cited - info["listed"]:
+        problems.append(f"requirements cited but not in Appendix A: {sorted(cited - info['listed'])}")
+    for word in ("TargetGuard", "LaserPolicy", "LaserGuard", "OutputStream", "FrameSource", "Detector"):
+        if word in txt:
+            problems.append(f"module of another node named: {word}")
     own_untested = [r for r, (k, _) in REQS.items() if k == "own" and r in info["uncovered"]]
     if own_untested:
         problems.append(f"own requirements without a node test: {own_untested}")
