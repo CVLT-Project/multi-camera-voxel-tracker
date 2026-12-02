@@ -15,6 +15,9 @@
     "t_exposure_ns",
     "t_ball_sample_ns",
     "t_spot_sample_ns",
+    "t_readout_ns",
+    "t_detected_ns",
+    "t_sent_ns",
     "exposure_us",
     "analogue_gain",
     "ball",
@@ -57,6 +60,15 @@
       "pattern": "^[0-9a-f]{64}$"
     },
     "t_exposure_ns": {
+      "$ref": "#/$defs/time"
+    },
+    "t_readout_ns": {
+      "$ref": "#/$defs/time"
+    },
+    "t_detected_ns": {
+      "$ref": "#/$defs/time"
+    },
+    "t_sent_ns": {
       "$ref": "#/$defs/time"
     },
     "t_ball_sample_ns": {

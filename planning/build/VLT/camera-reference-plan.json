@@ -83,7 +83,7 @@
     "static": "independent physical coordinates measured with <= 2 mm uncertainty; supports/operators outside images",
     "dynamic": "manually labelled multi-view frames triangulated offline with static-validated calibration, independent of production detection/fusion; reference uncertainty <= 2 mm must be established; this is not an independent sensor truth claim",
     "synthetic": "exact straight-line, circular and accelerating trajectories within 1000 mm/s and 4000 mm/s^2; exact sampling/clock/delivery schedule",
-    "physical_end_to_end": "time-weighted observed hits, 3 consecutive runs with 3 cameras and 3 with each pair; independent timing instrument and photodiode"
+    "physical_end_to_end": "time-weighted observed hits, 3 consecutive runs with 3 cameras and 3 with each pair; logic analyzer on trace pins, laser enable and kill-switch contact; no optical stimulus or sensor; unobserved input and physical output from timestamps and stage budgets"
   },
   "recording": {
     "image_format": "lossless PNG at the selected 640x480 capture rate; timestamps and calibration preserved",
