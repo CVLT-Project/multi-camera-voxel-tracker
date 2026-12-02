@@ -106,9 +106,9 @@ def req_block(r: dict) -> str:
 # --------------------------------------------------------------------------- hand-written content (camera team)
 
 INSTANCES = [
-    ["camera0", "0", "side view, (−1200, 400, 1000) mm", "(400, 400, 400) mm", "PTP slave; sends to the control node and the monitoring laptop"],
-    ["camera1", "1", "side view, (400, −1200, 1000) mm", "(400, 400, 400) mm", "PTP slave; sends to the control node and the monitoring laptop"],
-    ["camera2", "2", "overhead view, (700, 400, 2000) mm", "(400, 400, 400) mm", "PTP slave; sends to the control node and the monitoring laptop"],
+    ["camera0", "0", "side view, (−1440, 200, 810) mm", "(200, 200, 200) mm", "PTP slave; sends to the control node and the monitoring laptop"],
+    ["camera1", "1", "side view, (200, −1440, 810) mm", "(200, 200, 200) mm", "PTP slave; sends to the control node and the monitoring laptop"],
+    ["camera2", "2", "high view, (490, −240, 1760) mm", "(200, 200, 200) mm", "PTP slave; sends to the control node and the monitoring laptop"],
 ]
 
 MODULES = [
@@ -159,9 +159,9 @@ SIGNALS = [
 
 HARDWARE = [
     ["Computer", "Raspberry Pi 3 Model B+ (BCM2837B0, 4 × Cortex-A53 1.4 GHz, 1 GB RAM), given hardware (NF-VLT-15)"],
-    ["Sensor", "Raspberry Pi Camera Module v2.1 (Sony IMX219, rolling shutter, fixed focus) on the CSI-2 ribbon; mode 640 × 480 at ≈ 103 fps uses a cropped sensor area (≈ 26.5° × 20° field of view), the full-area mode 1640 × 1232 reaches ≈ 42 fps (open point R-1)"],
+    ["Sensor", "Raspberry Pi Camera Module v2.1 (Sony IMX219, rolling shutter, fixed focus) on the CSI-2 ribbon; mode 640 × 480 at ≈ 103 fps uses a cropped sensor area (≈ 26.5° × 20° field of view); at ≈ 1.75 m it covers the whole 400 mm cube (ball 28–34 px, ≈ 1.3 mm/px), one mode for calibration and tracking (ADR-VLT-026)"],
     ["Actuators", "none; the only output pin is the trace pin for the logic analyzer"],
-    ["Passive reference", "18 ArUco markers (DICT_4X4_50, 140 mm coded square + 20 mm margin) on the cube frame, corners measured once by hand (marker map)"],
+    ["Passive reference", "12 ArUco markers (DICT_4X4_50, 90 mm coded square + 15 mm margin), 4 per panel on the three cube panels, shortest side ≥ 19 px in every camera; corners measured once by hand (marker map) (ADR-VLT-026)"],
     ["Network", "Ethernet (on the Pi 3 B+ attached over USB 2.0; budgeted as 100 Mbit/s) to the isolated demo switch; no Wi-Fi, no uplink (NF-VLT-28)"],
     ["Storage", "microSD card with the node image; logs bounded to 50 MB per session; no images stored (NF-VLT-11)"],
     ["Power", "5 V / 2.5 A supply per node; camera powered from the Pi"],
@@ -190,7 +190,7 @@ LOGIC_TESTS = [
     ["CN-L1", "Ball detection on the reference data set: every frame of the three cameras through Detector (PC, no hardware)", "F-VLT-1, NF-VLT-17, NF-VLT-35", "ball position within 3 px of the annotation in ≥ 95 % of the frames with an annotated ball; radius within 2 px in ≥ 95 %; evaluated per camera", "—"],
     ["CN-L2", "Spot detection on the reference data set, incl. the spot inside the ball disc and the laser-off frames", "F-VLT-2, NF-VLT-17", "spot within 3 px of the annotation in ≥ 95 % of the frames with an annotated spot; laser-off frames report *not seen* in ≥ 99 %", "—"],
     ["CN-L3", "SimFrameSource image faults: no ball, second blob, spot only, exposure change", "F-VLT-1, F-VLT-43", "one Observation per frame; `ball`/`spot` null where not present; no exception leaves the loop; the second blob is not reported as the ball when its size or roundness is out of range", "—"],
-    ["CN-L4", "Rolling-shutter rectification: rendered ball moving at 1000 mm/s with a known row time", "F-VLT-43, F-VLT-1", "`t_ball_sample_ns`/`t_spot_sample_ns` equal the row times of the rendered positions within 10 µs; rectified centre at frame-mid time within 0.5 px of the truth", "SimClock (exact)"],
+    ["CN-L4", "Rolling-shutter rectification: rendered ball moving at 1000 mm/s (2 × the 500 mm/s envelope) with a known row time", "F-VLT-43, F-VLT-1", "`t_ball_sample_ns`/`t_spot_sample_ns` equal the row times of the rendered positions within 10 µs; rectified centre at frame-mid time within 0.5 px of the truth", "SimClock (exact)"],
     ["CN-L5", "Exposure-time mapping: SimClock with offset and drift; sensor timestamps from SimFrameSource; one frame without timestamp metadata", "F-VLT-43, NF-VLT-24", "`t_exposure_ns` = shared(sensor_ts + exposure/2 + row_time × rows/2) within 1 µs; the frame without metadata gets no invented time: dropped, counted, event logged", "SimClock (exact)"],
     ["CN-L6", "Sender contract test: 10 min simulated swing; every Observation and CameraCalibration decoded with MessageCodec", "F-VLT-23, NF-VLT-27", "100 % decode; ≤ 1400 bytes; `type`, `schema_version` 1; int64 as decimal strings; no NaN/±Inf; values in range", "—"],
     ["CN-L7", "Sequence and session: start `frame_seq` at 2³² − 5, run past the wrap; restart the node object", "F-VLT-17, F-VLT-23, F-VLT-44", "`frame_seq` +1 per captured frame, wraps to 0, newer by the modulo rule; a restart gives a new random `session_id`", "—"],
@@ -204,7 +204,7 @@ LOGIC_TESTS = [
 ]
 
 IO_TESTS = [
-    ["CN-I1", "Camera mode on the target: start FrameSource with profile VLT-CAM-1 and log the mode libcamera reports", "F-VLT-43 (R-1)", "640 × 480 stream; reported frame rate ≥ 80 fps; field of view of the mode recorded and compared with the layout (≥ 45° needed)", "sensor timestamps of 10 000 frames: period min/max"],
+    ["CN-I1", "Camera mode on the target: start FrameSource with profile VLT-CAM-1 and log the mode libcamera reports", "F-VLT-43, F-VLT-12 (R-1)", "640 × 480 stream; reported frame rate ≥ 80 fps; the whole 400 mm cube and all 4 markers of each visible panel in the image with ≥ 10 px margin", "sensor timestamps of 10 000 frames: period min/max"],
     ["CN-I2", "Exposure lock in normal room light (reference installation)", "F-VLT-43, F-VLT-12", "after ≤ 5 s: exposure 250–2000 µs, gain 1–8, white-ball luma 160–220; afterwards identical `exposure_us` and `analogue_gain` in every Observation until restart", "EventLog: node start → lock event (local monotonic)"],
     ["CN-I3", "Recording for the reference data set from this node (lossless frames + `t_exposure_ns`), then CN-L1/L2 on it", "NF-VLT-21, F-VLT-1, F-VLT-2", "every listed case recorded for this camera; annotation file passes the schema check; no people in the frames (reviewed)", "—"],
     ["CN-I4", "Calibration on the real markers at power-up", "F-VLT-12", "≥ 4 markers on ≥ 2 planes; reprojection ≤ 0.5 px; calibration complete ≤ 10 s incl. warm-up; CameraCalibration sent", "EventLog: process start → first CameraCalibration (local monotonic)"],
@@ -245,11 +245,11 @@ STUBS = [
 ]
 
 RISKS = [
-    ["R-1 / A-5", "Camera mode: the 640 × 480 mode (≈ 103 fps) has only ≈ 26.5° × 20° field of view; the layout needs ≥ 45°. The full-area mode keeps 62.2° × 48.8° but reaches only ≈ 42 fps.", "S2 bench check CN-I1; if it fails: change request (camera distance and layout, or frame rate vs. the T1 budget, NF-VLT-18)", "camera team, with the control team"],
+    ["R-1 / A-5", "Camera mode: the 640 × 480 mode (≈ 103 fps) has only ≈ 26.5° × 20° field of view, too small for the 800 mm cube. Proposed solution ADR-VLT-026: compact setup (400 mm cube, 40 mm table-tennis ball, release 100…150 mm, cameras at ≈ 1.75 m, 12 markers of 90 mm, galvo moved to (−1600, −1600, 2000) mm). Needs sponsor approval of the changed NF-VLT-1 and NF-VLT-35; the requirement texts in the appendix are still the approved ones.", "ADR-VLT-026 accepted at review; then CN-I1 on the bench in S2", "camera team, with the control and laser teams"],
     ["R-2 / A-6", "Detection in Python may exceed 4 ms per frame on the Pi 3.", "CN-T1 in S2; lever: region of interest around the last ball, lower detection resolution, then a compiled kernel (change request)", "camera team"],
     ["NF-VLT-19", "CPU ≤ 75 % and RAM ≤ 50 % at 80–120 fps with detection, JSON and image encoding not yet shown.", "CN-T6 in S2", "camera team"],
     ["Mapping check", "The exposure-time mapping (≤ 0.5 ms) is checked only coarsely, from the triangulation residual; no optical stimulus (team decision).", "CN-T7; a larger offset blocks S2 acceptance", "camera team"],
-    ["Profile file", "The machine-readable camera profile still carries the pre-Gate-2 timing (30 ms horizon, 50 ms clock-status period, old T1 split); the node must use the approved values (45 ms, 20 ms poll, 19 + 4 + 1 ms).", "update the profile file together with the schema update A-4 before S1", "camera team (profile), control team (schemas)"],
+    ["Error budget (compact setup)", "With the 20 mm target radius of the 40 mm ball the estimate is ≈ 17 mm (perception ≈ 6, prediction ≈ 4, galvo 5, reserve 2); little margin. A light ball is also damped faster and moved by drafts.", "CN-L1 and the joint error budget; measure p95 aiming error in the S8 run (target ≈ 18 mm)", "camera team, with the control team"],
     ["MonitorMessage payloads", "The monitoring kinds and payloads are proposed; review of all three teams pending.", "camera team reviews its `status` and `image` payloads before S7 builds the monitor", "camera team"],
     ["Marker map", "Marker corners on the cube frame are measured by hand; their error enters every calibration.", "measure and record in S4 (≤ 2 mm reference uncertainty)", "camera team"],
     ["Software PTP on the Pi 3", "The Pi 3 B+ Ethernet has no hardware timestamping; ≤ 0.5 ms per node is expected but not measured.", "CN-I6 with monitoring at maximum", "control team (grandmaster), camera team (slave)"],
@@ -314,7 +314,7 @@ def build(text: str) -> str:
 
     # 1 role ------------------------------------------------------------------
     a.append("= The node and its role\n")
-    a.append(p("The system tracks a ball swinging on a string through an 800 mm cube and keeps a laser spot on it. Three **camera nodes** stand around the cube; each captures frames at ≥ 80 fps, finds the ball and the laser spot in every frame and sends one **Observation** per frame to the **control node**, stamped with the exposure time in the shared clock. The control node fuses the observations of at least two cameras into the 3D ball position, predicts it and sends a **Target** to the **galvo node**, which steers the mirrors and switches the laser. Because the cameras also see the spot, the system measures its own aiming error."))
+    a.append(p("The system tracks a ball swinging on a string through a 400 mm cube (40 mm table-tennis ball, compact setup proposed in ADR-VLT-026) and keeps a laser spot on it. Three **camera nodes** stand around the cube; each captures frames at ≥ 80 fps, finds the ball and the laser spot in every frame and sends one **Observation** per frame to the **control node**, stamped with the exposure time in the shared clock. The control node fuses the observations of at least two cameras into the 3D ball position, predicts it and sends a **Target** to the **galvo node**, which steers the mirrors and switches the laser. Because the cameras also see the spot, the system measures its own aiming error."))
     a.append(p("The camera node is the system's only sensor for the ball and the spot. It never decides anything about the laser: an unsynchronized or uncalibrated camera node keeps sending its observations with the corresponding flags, and the control node decides. A camera node has no mode beyond *calibrated* / *not calibrated*. Its own crash, omission or timing failure is a tolerated fault (one of three cameras, NF-VLT-23)."))
     a.append("== Tasks\n")
     a.append(tbl("(40mm, 1fr)", ["Task", "What the node does"], [
@@ -328,7 +328,7 @@ def build(text: str) -> str:
     ]))
     a.append("\n== Instances\n")
     a.append(tbl("(18mm, 16mm, 44mm, 28mm, 1fr)", ["Node", "Camera ID", "Mounting (cube coordinates)", "Aimed at", "Network role"], INSTANCES))
-    a.append(p("Cube coordinates: origin at a bottom corner of the 800 mm cube, z up, millimetres. The node's addresses and its camera ID are entries of the installation configuration on its card."))
+    a.append(p("Cube coordinates: origin at a bottom corner of the 400 mm cube, z up, millimetres; ball at rest at (200, 200, 150), pivot of the 1000 mm pendulum at (200, 200, 1150). All three cameras see the whole cube in the 640 × 480 mode; any two camera axes are ≥ 54° apart. The node's addresses and its camera ID are entries of the installation configuration on its card."))
     a.append("\n== Modules\n")
     a.append(p("One module = one file = one class = one responsibility (NF-VLT-14). Owner of every module below: " + OWNER + "."))
     a.append(tbl("(40mm, 26mm, 1fr)", ["Module", "Class", "Responsibility"], MODULES))
@@ -424,7 +424,7 @@ def build(text: str) -> str:
 
     # appendix ----------------------------------------------------------------
     a.append("\n= Appendix: requirement texts\n")
-    a.append(p("Copied unchanged from the requirements approved at Gate 1 and amended at Gate 2."))
+    a.append(p("Copied unchanged from the requirements approved at Gate 1 and amended at Gate 2. ADR-VLT-026 (proposed) requests new texts for NF-VLT-1 (ball ≈ 40 mm, release 100…150 mm, ≤ 500 mm/s, ≤ 1500 mm/s²) and NF-VLT-35 (compact setup); until the sponsor approves, the texts below stay valid."))
     a.append("== Owned by the camera node\n")
     for rid in REQS_OWN:
         a.append(req_block(reqs[rid]))
