@@ -28,8 +28,10 @@ import build_m3_report as m3  # noqa: E402
 
 TEAM = m2.TEAM
 MILESTONE = "M4"
-REPORT_DATE = "1 December 2026"
-CONCEPT = m3.CONCEPT
+REPORT_DATE = "3 December 2026"
+# concept v2: rev 35 + the compact setup ADR-VLT-026 (accepted by the sponsor 2026-12-03); the M3 reports keep rev 35
+CONCEPT = m3.CONCEPT.with_name("20-concept.v2.md")
+ADR026_DATE = "3 December 2026"
 OUT_DIR = m3.OUT_DIR
 OWNER = "camera team"
 
@@ -52,13 +54,14 @@ def small(body: str, size: str = "7.6pt") -> str:
 
 # requirement IDs this node serves, grouped by how the camera node takes part
 REQS_OWN = ["F-VLT-1", "F-VLT-2", "F-VLT-12", "F-VLT-17", "F-VLT-43", "F-VLT-44", "NF-VLT-17", "NF-VLT-21"]
-REQS_SHARED = ["F-VLT-11", "F-VLT-18", "F-VLT-20", "F-VLT-22", "F-VLT-23", "F-VLT-24", "F-VLT-28", "F-VLT-38",
+REQS_SHARED = ["NF-VLT-1", "F-VLT-11", "F-VLT-18", "F-VLT-20", "F-VLT-22", "F-VLT-23", "F-VLT-24", "F-VLT-28", "F-VLT-38",
                "NF-VLT-5", "NF-VLT-6", "NF-VLT-8", "NF-VLT-10", "NF-VLT-11", "NF-VLT-13", "NF-VLT-14",
                "NF-VLT-15", "NF-VLT-18", "NF-VLT-19", "NF-VLT-22", "NF-VLT-23", "NF-VLT-24", "NF-VLT-26",
                "NF-VLT-27", "NF-VLT-29", "NF-VLT-31", "NF-VLT-33", "NF-VLT-34", "NF-VLT-35"]
 
 # what the camera node contributes to each shared requirement
 SHARE = {
+    "NF-VLT-1": "detects ball and spot in every frame throughout the operating envelope of the compact setup (40 mm ball, ≤ 500 mm/s, ≤ 1500 mm/s², ADR-VLT-026)",
     "F-VLT-11": "sends an Observation for every frame, so that the control node can tell *absent* from *ball not seen*",
     "F-VLT-18": "measures and reports its own clock offset in every Observation and in `health`",
     "F-VLT-20": "marks every Observation with `synced` from its own sync state",
@@ -86,7 +89,7 @@ SHARE = {
     "NF-VLT-31": "runs its node tests against simulated peers; delivers CameraNodeSim to the others",
     "NF-VLT-33": "capture period 8.3–13 ms, detection WCET 4 ms, measured as high-water mark",
     "NF-VLT-34": "the camera rows of the reaction matrix (camera absent, sync loss, camera moved)",
-    "NF-VLT-35": "detection share of the perception budget (≤ 10 mm p99 together with calibration and triangulation)",
+    "NF-VLT-35": "detection share of the perception budget (≤ 6 mm p99 together with calibration and triangulation, against the 20 mm ball radius, ADR-VLT-026)",
 }
 
 
@@ -134,7 +137,7 @@ BUDGET_ROWS = [
     ["fault reaction *camera data loss: camera absent* (100 ms)", "origin: exposure of the last valid Observation", "control node detects age > 25 ms", "send an Observation for every frame, also *not seen*, so a working camera is never aged out (frame period ≤ 13 ms + 10 ms to send < 25 ms)"],
     ["fault reaction *camera data loss: sync loss* (100 ms)", "detection on the camera node", "**20 ms** poll + **24 ms** to the next Observation with `synced` false (of 66.5 ms)", "ClockStatus polls ptp4l every 20 ms; the next Observation carries the new state"],
     ["mode activity *camera reintegration* (no limit)", "node start → Observations count again", "start-up calibration **≤ 10 s** (exposure warm-up ≤ 5 s), CameraCalibration every **500 ms**", "calibrate without operator action, then announce the calibration"],
-    ["mode activity *arming check* (1 s) / *galvo scan* (60 s per attempt)", "spot measurement per point", "each check point measured within **250 ms**; scan dwell ≤ 500 ms", "report the spot in every frame while the laser is on"],
+    ["mode activity *arming check* (1 s) / *galvo scan* (60 s per attempt)", "spot measurement per point", "each check point measured within **250 ms**; galvo scan 27 points × ≤ **250 ms** + fit ≤ 2 s ≈ **9 s** per attempt", "report the spot in every frame while the laser is on"],
     ["pose check (F-VLT-12)", "detect a moved camera", "period **1 s**", "low-priority process on core 2; never delays the loop"],
 ]
 
@@ -190,7 +193,7 @@ LOGIC_TESTS = [
     ["CN-L1", "Ball detection on the reference data set: every frame of the three cameras through Detector (PC, no hardware)", "F-VLT-1, NF-VLT-17, NF-VLT-35", "ball position within 3 px of the annotation in ≥ 95 % of the frames with an annotated ball; radius within 2 px in ≥ 95 %; evaluated per camera", "—"],
     ["CN-L2", "Spot detection on the reference data set, incl. the spot inside the ball disc and the laser-off frames", "F-VLT-2, NF-VLT-17", "spot within 3 px of the annotation in ≥ 95 % of the frames with an annotated spot; laser-off frames report *not seen* in ≥ 99 %", "—"],
     ["CN-L3", "SimFrameSource image faults: no ball, second blob, spot only, exposure change", "F-VLT-1, F-VLT-43", "one Observation per frame; `ball`/`spot` null where not present; no exception leaves the loop; the second blob is not reported as the ball when its size or roundness is out of range", "—"],
-    ["CN-L4", "Rolling-shutter rectification: rendered ball moving at 1000 mm/s (2 × the 500 mm/s envelope) with a known row time", "F-VLT-43, F-VLT-1", "`t_ball_sample_ns`/`t_spot_sample_ns` equal the row times of the rendered positions within 10 µs; rectified centre at frame-mid time within 0.5 px of the truth", "SimClock (exact)"],
+    ["CN-L4", "Rolling-shutter rectification: rendered 40 mm ball moving at 1000 mm/s (2 × the 500 mm/s envelope) with a known row time", "F-VLT-43, F-VLT-1, NF-VLT-1", "`t_ball_sample_ns`/`t_spot_sample_ns` equal the row times of the rendered positions within 10 µs; rectified centre at frame-mid time within 0.5 px of the truth", "SimClock (exact)"],
     ["CN-L5", "Exposure-time mapping: SimClock with offset and drift; sensor timestamps from SimFrameSource; one frame without timestamp metadata", "F-VLT-43, NF-VLT-24", "`t_exposure_ns` = shared(sensor_ts + exposure/2 + row_time × rows/2) within 1 µs; the frame without metadata gets no invented time: dropped, counted, event logged", "SimClock (exact)"],
     ["CN-L6", "Sender contract test: 10 min simulated swing; every Observation and CameraCalibration decoded with MessageCodec", "F-VLT-23, NF-VLT-27", "100 % decode; ≤ 1400 bytes; `type`, `schema_version` 1; int64 as decimal strings; no NaN/±Inf; values in range", "—"],
     ["CN-L7", "Sequence and session: start `frame_seq` at 2³² − 5, run past the wrap; restart the node object", "F-VLT-17, F-VLT-23, F-VLT-44", "`frame_seq` +1 per captured frame, wraps to 0, newer by the modulo rule; a restart gives a new random `session_id`", "—"],
@@ -245,11 +248,13 @@ STUBS = [
 ]
 
 RISKS = [
-    ["R-1 / A-5", "Camera mode: the 640 × 480 mode (≈ 103 fps) has only ≈ 26.5° × 20° field of view, too small for the 800 mm cube. Proposed solution ADR-VLT-026: compact setup (400 mm cube, 40 mm table-tennis ball, release 100…150 mm, cameras at ≈ 1.75 m, 12 markers of 90 mm, galvo moved to (−1600, −1600, 2000) mm). Needs sponsor approval of the changed NF-VLT-1 and NF-VLT-35; the requirement texts in the appendix are still the approved ones.", "ADR-VLT-026 accepted at review; then CN-I1 on the bench in S2", "camera team, with the control and laser teams"],
+    ["R-1 / A-5", "Camera mode: the 640 × 480 mode (≈ 103 fps) sees only ≈ 26.5° × 20°. Resolved by design with the compact setup accepted by the sponsor on 3 December 2026 (ADR-VLT-026): 400 mm cube, cameras at ≈ 1.6–1.75 m, one camera mode for calibration and tracking. Not yet measured on the delivered camera.", "CN-I1 on the bench in S2: 640 × 480 at ≥ 80 fps with the whole cube and all 12 markers in view (≥ 10 px margin); a failure needs a new change request", "camera team"],
     ["R-2 / A-6", "Detection in Python may exceed 4 ms per frame on the Pi 3.", "CN-T1 in S2; lever: region of interest around the last ball, lower detection resolution, then a compiled kernel (change request)", "camera team"],
     ["NF-VLT-19", "CPU ≤ 75 % and RAM ≤ 50 % at 80–120 fps with detection, JSON and image encoding not yet shown.", "CN-T6 in S2", "camera team"],
     ["Mapping check", "The exposure-time mapping (≤ 0.5 ms) is checked only coarsely, from the triangulation residual; no optical stimulus (team decision).", "CN-T7; a larger offset blocks S2 acceptance", "camera team"],
-    ["Error budget (compact setup)", "With the 20 mm target radius of the 40 mm ball the estimate is ≈ 17 mm (perception ≈ 6, prediction ≈ 4, galvo 5, reserve 2); little margin. A light ball is also damped faster and moved by drafts.", "CN-L1 and the joint error budget; measure p95 aiming error in the S8 run (target ≈ 18 mm)", "camera team, with the control team"],
+    ["Error budget (compact setup)", "NF-VLT-35 now budgets 6 / 4 / 5 mm + 2 mm reserve = 17 mm against the 20 mm ball radius, joint aiming error ≤ 18 mm p95. Perception is tightened from 10 to 6 mm. Scaled from the M3 derivation, the prediction term at release is ≈ 4.2 mm, above its 4 mm share unless the measured velocity noise is lower than assumed. A light ball is also damped faster and moved by drafts.", "CN-L1 per camera; prediction term re-derived with the detection noise measured in S2; joint p95 aiming error in the S8 run", "camera team, with the control team"],
+    ["OQ-18 moved camera", "When the pose check finds the camera moved, the node reports itself not calibrated, but no loop message carries that state: the control node keeps using the calibration it already validated, so the 1 s exclusion of F-VLT-12 is not yet assured. The all-zero `calibration_id` proposal (ADR-VLT-027) was rejected by the sponsor.", "agree a mechanism with the control team before S2 (a message change needs the review of all three teams); then CN-L10 and CN-I5 also check the exclusion at the control node", "camera team, with the control team"],
+    ["Calibration in the narrow view", "Intrinsics, distortion and pose are estimated at every start from the 12 markers seen in the 26.5° × 20° view; focal length and distortion are only weakly determined by such a view.", "CN-L9 with realistic corner noise; CN-I4 and CN-T8 on the bench in S4 (reprojection ≤ 0.5 px, perception share ≤ 6 mm); a failure needs a change request", "camera team"],
     ["MonitorMessage payloads", "The monitoring kinds and payloads are proposed; review of all three teams pending.", "camera team reviews its `status` and `image` payloads before S7 builds the monitor", "camera team"],
     ["Marker map", "Marker corners on the cube frame are measured by hand; their error enters every calibration.", "measure and record in S4 (≤ 2 mm reference uncertainty)", "camera team"],
     ["Software PTP on the Pi 3", "The Pi 3 B+ Ethernet has no hardware timestamping; ≤ 0.5 ms per node is expected but not measured.", "CN-I6 with monitoring at maximum", "control team (grandmaster), camera team (slave)"],
@@ -304,9 +309,9 @@ def build(text: str) -> str:
 #v(10mm)
 #text(size: 12pt)[Team: {esc(TEAM)} #linebreak() Milestone: {MILESTONE} — node design and node test specification #linebreak() Node: camera node #linebreak() Owner: {OWNER} #linebreak() Date: {REPORT_DATE}]
 #v(25mm)
-#block(width: 100%, inset: 8pt, stroke: 0.8pt)[*What this is.* The design of the camera node and how it is tested on its own: its role, its share of the timing budgets, its interfaces, its platform, the node test specification, the simulators that replace its hardware and its peers, and its open points. Written by the {esc(OWNER)} from the architecture approved at Gate 2 on {m3.GATE2_STATE} (milestone M3). The three camera nodes run the same software; they differ only in camera ID and mounting position. The report is complete in itself: budgets, message descriptions and requirement texts it needs are repeated here. Other nodes are named only by node name and message.]
+#block(width: 100%, inset: 8pt, stroke: 0.8pt)[*What this is.* The design of the camera node and how it is tested on its own: its role, its share of the timing budgets, its interfaces, its platform, the node test specification, the simulators that replace its hardware and its peers, and its open points. Written by the {esc(OWNER)} from the architecture approved at Gate 2 on {m3.GATE2_STATE} (milestone M3), with the compact setup accepted by the sponsor on {ADR026_DATE} (ADR-VLT-026). The three camera nodes run the same software; they differ only in camera ID and mounting position. The report is complete in itself: budgets, message descriptions and requirement texts it needs are repeated here. Other nodes are named only by node name and message.]
 #v(1fr)
-#text(size: 8.5pt, fill: luma(70))[{esc(m2.LECTURE)} Requirement IDs (F-VLT-n, NF-VLT-n) are the team's requirements approved at Gate 1 and amended at Gate 2; decision IDs are ADR-VLT-n; T1, T3, T6 are the transactions; test IDs CN-L (logic), CN-I (I/O), CN-T (timing) belong to this report.]
+#text(size: 8.5pt, fill: luma(70))[{esc(m2.LECTURE)} Requirement IDs (F-VLT-n, NF-VLT-n) are the team's requirements approved at Gate 1 and amended at Gate 2 and on {ADR026_DATE} (ADR-VLT-026); decision IDs are ADR-VLT-n; T1, T3, T6, T8 are the transactions; test IDs CN-L (logic), CN-I (I/O), CN-T (timing) belong to this report.]
 #pagebreak()
 #outline(depth: 2, indent: auto)
 #pagebreak()
@@ -314,7 +319,7 @@ def build(text: str) -> str:
 
     # 1 role ------------------------------------------------------------------
     a.append("= The node and its role\n")
-    a.append(p("The system tracks a ball swinging on a string through a 400 mm cube (40 mm table-tennis ball, compact setup proposed in ADR-VLT-026) and keeps a laser spot on it. Three **camera nodes** stand around the cube; each captures frames at ≥ 80 fps, finds the ball and the laser spot in every frame and sends one **Observation** per frame to the **control node**, stamped with the exposure time in the shared clock. The control node fuses the observations of at least two cameras into the 3D ball position, predicts it and sends a **Target** to the **galvo node**, which steers the mirrors and switches the laser. Because the cameras also see the spot, the system measures its own aiming error."))
+    a.append(p("The system tracks a ball swinging on a string through a 400 mm cube (40 mm table-tennis ball; compact setup ADR-VLT-026, accepted by the sponsor on 3 December 2026) and keeps a laser spot on it. Three **camera nodes** stand around the cube; each captures frames at ≥ 80 fps, finds the ball and the laser spot in every frame and sends one **Observation** per frame to the **control node**, stamped with the exposure time in the shared clock. The control node fuses the observations of at least two cameras into the 3D ball position, predicts it and sends a **Target** to the **galvo node**, which steers the mirrors and switches the laser. Because the cameras also see the spot, the system measures its own aiming error."))
     a.append(p("The camera node is the system's only sensor for the ball and the spot. It never decides anything about the laser: an unsynchronized or uncalibrated camera node keeps sending its observations with the corresponding flags, and the control node decides. A camera node has no mode beyond *calibrated* / *not calibrated*. Its own crash, omission or timing failure is a tolerated fault (one of three cameras, NF-VLT-23)."))
     a.append("== Tasks\n")
     a.append(tbl("(40mm, 1fr)", ["Task", "What the node does"], [
@@ -349,7 +354,7 @@ def build(text: str) -> str:
 
     # 2 timing ----------------------------------------------------------------
     a.append("\n= Timing budget\n")
-    a.append(p("Budgets from the transaction tables approved at Gate 2. **WCET** = worst-case execution time measured on the target as high-water mark (NF-VLT-33); **worst case** = the stage's whole contribution including waiting, transport and physical delay. The camera node owns T1, T3 and T6 stages 1–3 (input, camera action, transmission); the remaining stages run on the control node and the galvo node."))
+    a.append(p("Budgets from the transaction tables approved at Gate 2 (unchanged by the compact setup, ADR-VLT-026). **WCET** = worst-case execution time measured on the target as high-water mark (NF-VLT-33); **worst case** = the stage's whole contribution including waiting, transport and physical delay. The camera node owns T1, T3 and T6 stages 1–3 (input, camera action, transmission); the remaining stages run on the control node and the galvo node."))
     a.append("== Summary per transaction\n")
     a.append(small(tbl("(36mm, 34mm, 36mm, 1fr)", ["Transaction / activity", "Camera-node stage", "Budget", "What the node must do to stay inside"], BUDGET_ROWS)))
     a.append("\n== Periodic actions (NF-VLT-33)\n")
@@ -407,6 +412,7 @@ def build(text: str) -> str:
                "NF-VLT-14": "inspection of the source tree", "NF-VLT-15": "inspection of the hardware list",
                "F-VLT-11": "joint test with the control node (camera status absent / ball not seen)",
                "NF-VLT-23": "joint fault campaign with the other nodes", "NF-VLT-35": "CN-L1; joint error budget with the other nodes",
+               "NF-VLT-1": "CN-L4; the 80 % hit rate is accepted jointly with the other nodes",
                "NF-VLT-31": "all CN-I and CN-T tests run with simulated peers"}
     rows = [[rid, special.get(rid) or ", ".join(covered.get(rid, []))] for rid in REQS_OWN + REQS_SHARED]
     a.append(p("Every requirement the camera node serves, with the node tests that check it. Parts that need the other nodes are accepted jointly later and are named as such."))
@@ -424,7 +430,7 @@ def build(text: str) -> str:
 
     # appendix ----------------------------------------------------------------
     a.append("\n= Appendix: requirement texts\n")
-    a.append(p("Copied unchanged from the requirements approved at Gate 1 and amended at Gate 2. ADR-VLT-026 (proposed) requests new texts for NF-VLT-1 (ball ≈ 40 mm, release 100…150 mm, ≤ 500 mm/s, ≤ 1500 mm/s²) and NF-VLT-35 (compact setup); until the sponsor approves, the texts below stay valid."))
+    a.append(p(f"Copied unchanged from the requirements approved at Gate 1, amended at Gate 2 and on {ADR026_DATE}: the compact setup (ADR-VLT-026) gave NF-VLT-1 (40 mm ball, release 100 … 150 mm, ≤ 500 mm/s, ≤ 1500 mm/s²) and NF-VLT-35 (budget against the 20 mm ball radius) new texts and NF-VLT-18 a new reason."))
     a.append("== Owned by the camera node\n")
     for rid in REQS_OWN:
         a.append(req_block(reqs[rid]))
@@ -449,7 +455,7 @@ def main() -> int:
     typ, pdf = OUT_DIR / f"{stem}.typ", OUT_DIR / f"{stem}.pdf"
     typ.write_text(build(text), encoding="utf-8")
     res = subprocess.run([typst_exe(), "compile", "--ignore-system-fonts",
-                          "--creation-timestamp", "1796083200", str(typ), str(pdf)])
+                          "--creation-timestamp", "1796256000", str(typ), str(pdf)])
     if res.returncode == 0:
         typ.unlink()
         print(pdf)
