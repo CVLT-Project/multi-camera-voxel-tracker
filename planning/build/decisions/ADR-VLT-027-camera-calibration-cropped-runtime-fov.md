@@ -1,6 +1,6 @@
 # ADR-VLT-027 — Camera calibration procedure and cropped runtime FOV handling
 
-- **Status:** proposed · 2026-12-03 · camera/system integration; complements ADR-VLT-012, ADR-VLT-020, and ADR-VLT-026 (proposed).
+- **Status:** rejected · 2026-12-03 · sponsor. Calibration stays automatic at every start in the runtime 640 × 480 mode (ADR-VLT-012/020), which the accepted compact setup (ADR-VLT-026) allows; no offline full-field intrinsics, no all-zero `calibration_id`. The moved-camera revocation it addressed is open question OQ-18 in concept v2. `../VLT/camera-calibration-guide.md` is obsolete with this decision. Originally proposed 2026-12-03 by camera/system integration; complements ADR-VLT-012, ADR-VLT-020, and ADR-VLT-026 (proposed).
 - **Feature:** VLT
 - **Resolves:** open ambiguity on *how* cameras are calibrated in practice, how intrinsics/extrinsics behave when the runtime tracking mode (`640 × 480`) crops the sensor FOV rather than using the complete sensor view, and how a moved camera revokes its calibration on the wire (`CAM-R09`).
 - **Related baselines:** `../VLT/camera-calibration-guide.md`, `../VLT/camera-profile.json`, `../VLT/camera-calibration.schema.json`, `../VLT/camera-observation.schema.json`

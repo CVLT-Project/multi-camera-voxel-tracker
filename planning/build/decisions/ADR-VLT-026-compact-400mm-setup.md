@@ -1,8 +1,8 @@
 # ADR-VLT-026 — Compact setup: 400 mm cube, 40 mm ball, one camera mode
 
-- **Status:** proposed · 2026-12-02 · camera team; change request against the requirements approved at Gate 2 (2026-11-19). The team chose the compact setup over a two-mode camera profile (see Alternatives). It changes the operating envelope of NF-VLT-1 and the error budget of NF-VLT-35, so it needs the sponsor's approval; the laser team reviews the galvo geometry before the concept is revised.
+- **Status:** accepted · 2026-12-03 · sponsor (product owner, signs the build gates); applied in concept v2 rev 1 (NF-VLT-1, NF-VLT-35, reason of NF-VLT-18, OQ-3, OQ-14, §11.5). Proposed 2026-12-02 by the camera team as a change request against the requirements approved at Gate 2 (2026-11-19). The team chose the compact setup over a two-mode camera profile (see Alternatives). It changes the operating envelope of NF-VLT-1 and the error budget of NF-VLT-35, so it needs the sponsor's approval; the laser team reviews the galvo geometry before the concept is revised.
 - **Feature:** VLT
-- **Would resolve (if accepted):** risk R-1 / finding A-5 (field of view of the fast mode). Amends ADR-VLT-016 (whole geometry), ADR-VLT-020 (camera positions, markers, scan grid, arming check points), ADR-VLT-022 (error budget) and ADR-VLT-015 (galvo angle: no amplifier needed).
+- **Resolves:** risk R-1 / finding A-5 (field of view of the fast mode). Amends ADR-VLT-016 (whole geometry), ADR-VLT-020 (camera positions, markers, scan grid, arming check points), ADR-VLT-022 (error budget) and ADR-VLT-015 (galvo angle: no amplifier needed).
 - **Machine-readable baseline:** ../VLT/camera-profile.json (to be updated after acceptance)
 
 ## Context
