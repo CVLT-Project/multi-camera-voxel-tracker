@@ -38,7 +38,8 @@ class RtLoop:
         self._cpu = cpu
         self.stats = LoopStats()
 
-    def _configure_rt(self) -> None:
+    def configure_rt(self) -> None:
+        """Apply CPU pinning and SCHED_FIFO scheduling when supported by the OS."""
         if self._cpu is not None and hasattr(os, "sched_setaffinity"):
             try:
                 os.sched_setaffinity(0, {self._cpu})
@@ -51,18 +52,25 @@ class RtLoop:
             except (OSError, PermissionError):
                 pass
 
-    def run_once(self, slot_index: int, t_slot: Ns, step: Callable[[int, Ns], None]) -> None:
-        t0 = self._clock.mono()
-        step(slot_index, t_slot)
-        dt = max(0, self._clock.mono() - t0)
+    def record_sample(self, duration_ns: int, late_ns: int = 0) -> None:
+        """Record execution duration and lateness for event-paced loops (e.g. camera frames)."""
+        dt = max(0, int(duration_ns))
+        late = max(0, int(late_ns))
         self.stats.iterations += 1
         if dt > self.stats.wcet_hwm_ns:
             self.stats.wcet_hwm_ns = dt
+        if late > self.stats.late_hwm_ns:
+            self.stats.late_hwm_ns = late
         if dt > self._period_ns:
             self.stats.overruns += 1
 
+    def run_once(self, slot_index: int, t_slot: Ns, step: Callable[[int, Ns], None]) -> None:
+        t0 = self._clock.mono()
+        step(slot_index, t_slot)
+        self.record_sample(self._clock.mono() - t0)
+
     def run(self, step: Callable[[int, Ns], None], max_iterations: int | None = None) -> NoReturn | None:
-        self._configure_rt()
+        self.configure_rt()
         gc_was_enabled = gc.isenabled()
         gc.disable()
         try:

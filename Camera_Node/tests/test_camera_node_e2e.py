@@ -179,6 +179,39 @@ class CameraNodeE2ETests(unittest.TestCase):
                 tx2.close()
                 ctrl_rx.close()
 
+    def test_camera_node_cli_sim_flag_runs_without_hardware(self) -> None:
+        from camera.camera_node import main as camera_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rc = camera_main([
+                "--sim",
+                "--camera-id",
+                "0",
+                "--frames",
+                "12",
+                "--inline-pose",
+                "--log-dir",
+                tmp,
+            ])
+            self.assertEqual(rc, 0)
+            self.assertTrue((Path(tmp) / "camera0.jsonl").exists())
+
+            rc_moved = camera_main([
+                "--sim",
+                "--camera-id",
+                "1",
+                "--frames",
+                "110",
+                "--moved-after",
+                "3",
+                "--inline-pose",
+                "--log-dir",
+                tmp,
+            ])
+            self.assertEqual(rc_moved, 0)
+            log_text = (Path(tmp) / "camera1.jsonl").read_text(encoding="utf-8")
+            self.assertIn("camera_moved", log_text)
+
 
 if __name__ == "__main__":
     unittest.main()

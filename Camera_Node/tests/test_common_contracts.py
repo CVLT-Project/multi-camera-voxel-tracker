@@ -12,7 +12,7 @@ SRC_DIR = Path(__file__).resolve().parents[1]
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from common.clock_status import ClockStatus  # noqa: E402
+from common.clock_status import ClockStatus, parse_pmc_output  # noqa: E402
 from common.config import Config, ConfigError  # noqa: E402
 from common.messages import (  # noqa: E402
     BallObservation,
@@ -224,6 +224,30 @@ class CommonContractTests(unittest.TestCase):
         cs = ClockStatus()
         cs.update_ptp_sample(offset_ns=100_000, ptp_locked=True)
         self.assertTrue(cs.sync().synced)
+
+        self.assertEqual(
+            parse_pmc_output("offsetFromMaster -12500\ngmPresent true\nportState SLAVE\n"),
+            (-12500, True),
+        )
+        self.assertEqual(
+            parse_pmc_output("offsetFromMaster 100\ngmPresent true\nportState UNCALIBRATED\n"),
+            (100, False),
+        )
+        self.assertIsNone(parse_pmc_output("no offset here"))
+
+        cs_polled = ClockStatus()
+        cs_polled.start_ptp_poller(
+            poll_interval_s=0.005,
+            runner=lambda _cmd: "offsetFromMaster 42000\ngmPresent true\nportState SLAVE\n",
+        )
+        try:
+            import time as _time
+            _time.sleep(0.03)
+            st = cs_polled.sync()
+            self.assertTrue(st.synced)
+            self.assertEqual(st.offset_ns, 42000)
+        finally:
+            cs_polled.stop_ptp_poller()
 
 
 if __name__ == "__main__":

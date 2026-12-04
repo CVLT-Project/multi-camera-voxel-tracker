@@ -2,9 +2,9 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 2
+revision: 3
 created: 2026-12-04T22:15
-updated: 2026-12-04T22:21
+updated: 2026-12-04T22:28
 input: VLT/20-concept.v2.md@1 (version 0.2)
 feature: VLT
 git: yes
@@ -81,16 +81,16 @@ _Sections 13–16 of the MANIFEST document structure plus the slice log. Written
 - **Scripts / tools added:** registered `Hardware-free VLT camera test suite` in `planning/build/test_tooling.md`
 - **Minutes:** ~15
 
-### S2 & S4 (camera node, detector, calibrator, pose checker — hardware-free)
+### S2 & S4 (camera node, detector, calibrator, pose checker — hardware-free + hardware hooks)
 
-- **Traces to:** F-VLT-1, F-VLT-2, F-VLT-12, F-VLT-17, F-VLT-24, F-VLT-28, F-VLT-38, F-VLT-43, F-VLT-44, NF-VLT-6, NF-VLT-8, NF-VLT-17, NF-VLT-22, NF-VLT-27
-- **Red:** `Camera_Node/tests/test_detector.py`, `Camera_Node/tests/test_calibrator_and_pose.py`, `Camera_Node/tests/test_camera_node_e2e.py`
-- **Green:** `Camera_Node/camera/` (`frame_source.py`, `detector.py`, `calibrator.py`, `pose_checker.py`, `camera_node.py`, `sim_camera.py`)
-- **Refactor:** 2× supersampled ArUco perspective rendering in `SimFrameSource` (`0.24–0.34 px` RMS) and constrained distortion flags (`CALIB_FIX_K1/K2/K3`) in `Calibrator` to avoid overfitting distortion on static single-view cube frames; isolated package under `Camera_Node/`.
-- **Tests:** 17 passed / 17 total (`PYTHONPATH=Camera_Node python -m unittest discover -s Camera_Node/tests -p "test_*.py" -v`)
-- **Requirements discovered:** none (`FrameSource` hardware `picamera2` path, Pi 3 WCET `≤ 4 ms`, and physical `marker_map` measurements remain pending target hardware)
-- **Scripts / tools added:** none beyond S1 test suite registration
-- **Minutes:** ~20
+- **Traces to:** F-VLT-1, F-VLT-2, F-VLT-12, F-VLT-17, F-VLT-24, F-VLT-28, F-VLT-38, F-VLT-43, F-VLT-44, NF-VLT-5, NF-VLT-6, NF-VLT-8, NF-VLT-13, NF-VLT-17, NF-VLT-22, NF-VLT-27, NF-VLT-28, NF-VLT-29
+- **Red:** `Camera_Node/tests/test_detector.py`, `Camera_Node/tests/test_calibrator_and_pose.py`, `Camera_Node/tests/test_camera_node_e2e.py`, `Camera_Node/tests/test_common_contracts.py` (`pmc` poller, `PoseCheckWorker`, `--sim` CLI)
+- **Green:** `Camera_Node/camera/` (`frame_source.py` `BGR888`/`CLOCK_BOOTTIME` fix, `detector.py`, `calibrator.py` optional distortion fit, `pose_checker.py` + `PoseCheckWorker` core-2 process, `camera_node.py` frame-paced loop + `--sim` CLI, `sim_camera.py`), `Camera_Node/common/clock_status.py` (`pmc` 20 ms poller), `Camera_Node/common/trace_pin.py` (10 µs / 1 ms pulses), `Camera_Node/deploy/` (`setup_pi.sh`, `vlt-camera@.service`, `ptp4l-slave.conf`)
+- **Refactor:** 2× supersampled ArUco perspective rendering in `SimFrameSource` (`0.24–0.34 px` RMS), constrained distortion flags (`CALIB_FIX_K1/K2/K3` default) in `Calibrator`, and isolated package under `Camera_Node/`.
+- **Tests:** 19 passed / 19 total (`PYTHONPATH=Camera_Node python -m unittest discover -s Camera_Node/tests -p "test_*.py" -v`)
+- **Requirements discovered:** none (`FrameSource` live `picamera2` execution, `ptp4l` on Pi 3, Pi 3 WCET `≤ 4 ms`, physical `marker_map` measurements, and `OQ-18` remain pending target hardware/team review)
+- **Scripts / tools added:** registered `Camera Pi setup script` in `planning/build/deployment.md` and `CameraNode standalone --sim runner` in `planning/build/test_tooling.md`
+- **Minutes:** ~30
 
 ## 14. Synthesis Gap Analysis
 

@@ -40,6 +40,8 @@ class FrameSource:
         self._latest_image: np.ndarray | None = None
         self._locked_exposure_us: int = int(self._cap_cfg.get("exposure_default_us", 1000))
         self._locked_gain: float = 2.0
+        self.sensor_crop: tuple[int, ...] | None = None
+        self.camera_model_name: str = ""
 
     def start(self) -> None:
         """Open picamera2 in VLT-CAM-1 (640x480 >= 80 fps), settle <= 5 s, and lock controls."""
@@ -50,13 +52,18 @@ class FrameSource:
 
         try:
             picam2 = Picamera2()
+            props = getattr(picam2, "camera_properties", {}) or {}
+            self.camera_model_name = str(props.get("Model", "unknown"))
+
             fps = float(self._cap_cfg.get("minimum_frame_rate_hz", 80))
-            frame_us = int(1_000_000 / max(fps, 80.0))
+            max_frame_us = int(1_000_000 / max(fps, 80.0))
+            # Note: in picamera2/libcamera, format="BGR888" delivers RGB byte order [R, G, B] in NumPy.
             config = picam2.create_video_configuration(
-                main={"size": (self.width, self.height), "format": "RGB888"},
+                main={"size": (self.width, self.height), "format": "BGR888"},
                 buffer_count=2,
+                queue=False,
                 controls={
-                    "FrameDurationLimits": (8333, frame_us),
+                    "FrameDurationLimits": (8333, max_frame_us),
                     "AeEnable": True,
                     "AwbEnable": True,
                 },
@@ -87,6 +94,13 @@ class FrameSource:
             gain = float(meta.get("AnalogueGain", self._locked_gain))
             gain = max(gain_min, min(gain_max, gain))
             colour_gains = meta.get("ColourGains", (1.5, 1.5))
+            if "ScalerCrop" in meta:
+                self.sensor_crop = tuple(int(v) for v in meta["ScalerCrop"])
+            if "FrameDuration" in meta and int(meta["FrameDuration"]) > 0:
+                # Update row time conservatively when driver reports actual readout/line timing
+                line_ns = meta.get("LineDuration")
+                if line_ns is not None and int(line_ns) > 0:
+                    self._row_time_ns = int(line_ns)
 
             picam2.set_controls({
                 "AeEnable": False,
@@ -107,7 +121,7 @@ class FrameSource:
         return int(round((float(v) - mid_row) * self._row_time_ns))
 
     def next_frame(self, timeout_ms: int = 20) -> Frame | None:
-        """Wait up to timeout_ms for the next frame; map sensor timestamp to shared clock."""
+        """Wait for the next frame; map CLOCK_BOOTTIME SensorTimestamp to shared clock."""
         if self._picam2 is None:
             raise CameraError("FrameSource not started")
         del timeout_ms
@@ -118,9 +132,9 @@ class FrameSource:
             if sensor_ts is None:
                 return None  # Never invent an exposure timestamp from arrival time
             img = req.make_array("main")
-            mono_now = self._clock.mono()
+            boot_now = self._clock.boottime() if hasattr(self._clock, "boottime") else self._clock.mono()
             shared_now = self._clock.now()
-            offset_to_shared = shared_now - mono_now
+            offset_to_shared = shared_now - boot_now
             exp_us = int(meta.get("ExposureTime", self._locked_exposure_us))
             gain = float(meta.get("AnalogueGain", self._locked_gain))
             t_exp_ns = int(sensor_ts) + (exp_us * 1000) // 2 + (self._row_time_ns * self.height) // 2 + offset_to_shared

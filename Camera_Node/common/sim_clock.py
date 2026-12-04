@@ -29,6 +29,9 @@ class SimClock:
     def mono(self) -> MonoNs:
         return self._mono_ns
 
+    def boottime(self) -> int:
+        return self._mono_ns
+
     def advance(self, dt_ns: int) -> None:
         if dt_ns < 0:
             raise ValueError("SimClock cannot advance backwards")

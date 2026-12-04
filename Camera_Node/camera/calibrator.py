@@ -91,6 +91,11 @@ class Calibrator:
         self.max_reprojection_px = float(
             max_reprojection_px if max_reprojection_px is not None else cal_cfg.get("reprojection_error_max_px", 0.5)
         )
+        self.fit_distortion = bool(cal_cfg.get("fit_distortion", False))
+        self.initial_distortion = np.asarray(
+            cal_cfg.get("initial_distortion", [0.0, 0.0, 0.0, 0.0, 0.0]),
+            dtype=np.float64,
+        ).reshape(5, 1)
         self._detector = _aruco_detector()
 
     def _plane_counts(self, matched_ids: list[int]) -> dict[str, int]:
@@ -121,16 +126,17 @@ class Calibrator:
             ],
             dtype=np.float64,
         )
-        dist_init = np.zeros((5, 1), dtype=np.float64)
+        dist_init = self.initial_distortion.copy()
 
         flags = (
             cv2.CALIB_USE_INTRINSIC_GUESS
             | cv2.CALIB_FIX_ASPECT_RATIO
             | cv2.CALIB_ZERO_TANGENT_DIST
-            | cv2.CALIB_FIX_K1
             | cv2.CALIB_FIX_K2
             | cv2.CALIB_FIX_K3
         )
+        if not self.fit_distortion:
+            flags |= cv2.CALIB_FIX_K1
         rms, K_fit, dist_fit, rvecs, tvecs = cv2.calibrateCamera(
             [obj_pts],
             [img_pts],

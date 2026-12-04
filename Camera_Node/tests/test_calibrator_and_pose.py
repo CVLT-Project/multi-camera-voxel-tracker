@@ -14,7 +14,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from camera.calibrator import CalibrationFailed, Calibrator  # noqa: E402
-from camera.pose_checker import PoseChecker  # noqa: E402
+from camera.pose_checker import PoseCheckWorker, PoseChecker  # noqa: E402
 from camera.sim_camera import ImageFaults, SimFrameSource  # noqa: E402
 from common.setup_identity import MarkerMap  # noqa: E402
 from common.sim_clock import SimClock  # noqa: E402
@@ -106,6 +106,52 @@ class CalibratorAndPoseTests(unittest.TestCase):
         ok3, err3 = checker.check(sim.render_at(clock.now()), cal)
         self.assertFalse(ok3)
         self.assertGreater(err3, 2.0)
+
+    def test_pose_check_worker_separate_process(self) -> None:
+        import time as _time
+
+        clock = SimClock()
+        scenario = Scenario.swing(duration_s=1.0, t0_ns=clock.now())
+        sim = SimFrameSource(
+            scenario,
+            0,
+            self.profile,
+            clock,
+            marker_map=self.marker_map,
+            faults=ImageFaults(no_ball=True, laser_off=True),
+        )
+        sim.start()
+        calibrator = Calibrator(self.marker_map, self.profile, 0, clock=clock)
+        cal = calibrator.calibrate(iter([sim.full_frame()]), deadline=clock.mono() + 5_000_000_000)
+
+        worker = PoseCheckWorker(self.marker_map, max_error_px=2.0, cpu=None)
+        worker.start()
+        try:
+            self.assertTrue(worker.submit(sim.full_frame(), cal))
+            res = None
+            for _ in range(100):
+                res = worker.poll_result()
+                if res is not None:
+                    break
+                _time.sleep(0.02)
+            self.assertIsNotNone(res)
+            assert res is not None
+            self.assertTrue(res[0])
+
+            sim.faults.moved_camera_px = 4.0
+            self.assertTrue(worker.submit(sim.render_at(clock.now()), cal))
+            res2 = None
+            for _ in range(100):
+                res2 = worker.poll_result()
+                if res2 is not None:
+                    break
+                _time.sleep(0.02)
+            self.assertIsNotNone(res2)
+            assert res2 is not None
+            self.assertFalse(res2[0])
+            self.assertGreater(res2[1], 2.0)
+        finally:
+            worker.close()
 
 
 if __name__ == "__main__":

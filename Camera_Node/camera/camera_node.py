@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import secrets
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ import numpy as np
 from camera.calibrator import CalibrationFailed, Calibrator
 from camera.detector import Detection, Detector
 from camera.frame_source import FrameSource
-from camera.pose_checker import PoseChecker
+from camera.pose_checker import PoseCheckWorker, PoseChecker
 from common.camera_model import CameraModel
 from common.clock_status import ClockStatus
 from common.config import Config
@@ -22,6 +23,7 @@ from common.messages import BallObservation, CameraCalibration, MessageCodec, Ob
 from common.monitor_link import MonitorLink
 from common.node_health import NodeHealth
 from common.rt_loop import RtLoop
+from common.sequence import SequenceTracker
 from common.setup_identity import SetupIdentity
 from common.trace_pin import TracePin
 from common.udp_link import StateLink
@@ -29,7 +31,7 @@ from common.types import MonoNs, Ns
 
 
 class CameraNode:
-    """Camera node orchestrator (ground state -> calibrate -> frame loop + pose check)."""
+    """Camera node orchestrator (ground state -> calibrate -> frame-paced loop + pose check)."""
 
     def __init__(
         self,
@@ -42,6 +44,7 @@ class CameraNode:
         frame_source: Any | None = None,
         trace_pin: TracePin | None = None,
         camera_id: int | None = None,
+        use_pose_worker: bool = False,
     ) -> None:
         self.config = config
         self.setup = setup
@@ -64,12 +67,15 @@ class CameraNode:
             setup_revision=setup.revision,
             max_reprojection_px=float(config.get("calibration_max_reprojection_px", 0.5)),
         )
-        self.pose_checker = PoseChecker(
-            marker_map=setup.marker_map,
-            max_error_px=float(config.get("pose_check_max_error_px", 2.0)),
+        max_pose_err = float(config.get("pose_check_max_error_px", 2.0))
+        self.pose_checker = PoseChecker(marker_map=setup.marker_map, max_error_px=max_pose_err)
+        self.use_pose_worker = bool(use_pose_worker)
+        self._pose_worker: PoseCheckWorker | None = (
+            PoseCheckWorker(setup.marker_map, max_error_px=max_pose_err, cpu=2) if self.use_pose_worker else None
         )
         self.trace_pin = trace_pin or TracePin(config.get("trace_pin"), clock=clock)
         self.health = NodeHealth(clock, setup.revision)
+        self.rt_loop = RtLoop(clock, period_ns=13_000_000, priority=50, cpu=3)
         self._codec = MessageCodec()
 
         # Ground state (F-VLT-28)
@@ -84,6 +90,7 @@ class CameraNode:
         self._last_pose_check_mono: MonoNs = 0
         self._last_image_push_mono: MonoNs = 0
         self._last_health_mono: MonoNs = 0
+        self._last_second_mark: int | None = None
         self._recent_events: list[dict[str, Any]] = []
         self._event_counts: dict[str, int] = {}
         self.observations_sent: int = 0
@@ -129,6 +136,8 @@ class CameraNode:
     def start_and_calibrate(self) -> CameraCalibration | None:
         """Start FrameSource and execute automatic start-up calibration within timeout."""
         self.frame_source.start()
+        if self._pose_worker is not None:
+            self._pose_worker.start()
         timeout_ns = int(float(self.config.get("calibration_timeout_s", 10.0)) * 1_000_000_000)
         deadline = self.clock.mono() + timeout_ns
 
@@ -168,14 +177,9 @@ class CameraNode:
         self._last_cal_announce_mono = self.clock.mono()
         return ok
 
-    def run_pose_check(self, image: np.ndarray) -> bool:
-        """Run one pose check against the calibrated model; mark uncalibrated on > 2 px shift."""
-        if not self.calibrated or self.calibration is None:
-            return False
-        ok, err_px = self.pose_checker.check(image, self.calibration)
+    def _apply_pose_result(self, ok: bool, err_px: float) -> bool:
         self.last_pose_error_px = err_px
         self.pose_ok = ok
-        self._last_pose_check_mono = self.clock.mono()
         if not ok:
             self.calibrated = False
             self._record_event(
@@ -185,6 +189,14 @@ class CameraNode:
                 reprojection_px=round(err_px, 3) if np.isfinite(err_px) else None,
             )
         return ok
+
+    def run_pose_check(self, image: np.ndarray) -> bool:
+        """Run one pose check inline against the calibrated model; mark uncalibrated on > 2 px shift."""
+        if not self.calibrated or self.calibration is None:
+            return False
+        ok, err_px = self.pose_checker.check(image, self.calibration)
+        self._last_pose_check_mono = self.clock.mono()
+        return self._apply_pose_result(ok, err_px)
 
     def _push_monitor_image(self, frame_seq: int, t_exp_ns: Ns, image: np.ndarray, det: Detection) -> None:
         if self._image_period_ns <= 0:
@@ -239,6 +251,8 @@ class CameraNode:
         if frame is None:
             return None
 
+        t_action_start = self.clock.mono()
+
         if self._last_src_seq is not None:
             gap = (frame.seq - self._last_src_seq - 1) & 0xFFFFFFFF
             if 0 < gap < 1_000_000:
@@ -278,6 +292,16 @@ class CameraNode:
             self.observations_sent += 1
         self.trace_pin.pulse()
 
+        # Record camera_action WCET around detection + encode + send + trace
+        self.rt_loop.record_sample(self.clock.mono() - t_action_start)
+
+        cur_sec = t_sent_ns // 1_000_000_000
+        if self._last_second_mark is None:
+            self._last_second_mark = cur_sec
+        elif cur_sec > self._last_second_mark:
+            self._last_second_mark = cur_sec
+            self.trace_pin.second_mark()
+
         try:
             self.monitor.push("Observation", self._codec.encode(obs))
         except ValueError:
@@ -287,13 +311,25 @@ class CameraNode:
         if self.calibrated and (now_mono - self._last_cal_announce_mono >= self._cal_announce_period_ns):
             self.announce_calibration()
 
-        if self.calibrated and (now_mono - self._last_pose_check_mono >= self._pose_period_ns):
+        if self._pose_worker is not None:
+            worker_res = self._pose_worker.poll_result()
+            if worker_res is not None and self.calibrated:
+                self._apply_pose_result(worker_res[0], worker_res[1])
+            if self.calibrated and self.calibration is not None and (now_mono - self._last_pose_check_mono >= self._pose_period_ns):
+                self._last_pose_check_mono = now_mono
+                self._pose_worker.submit(frame.image, self.calibration)
+        elif self.calibrated and (now_mono - self._last_pose_check_mono >= self._pose_period_ns):
             self.run_pose_check(frame.image)
 
         self._push_monitor_image(seq, frame.t_exposure_ns, frame.image, det)
 
         if now_mono - self._last_health_mono >= 1_000_000_000:
             self._last_health_mono = now_mono
+            self.health.loops["camera_action"] = {
+                "wcet_hwm_ms": round(self.rt_loop.stats.wcet_hwm_ns / 1e6, 3),
+                "overruns": self.rt_loop.stats.overruns,
+                "iterations": self.rt_loop.stats.iterations,
+            }
             self.monitor.push("health", self.health.sample())
             self.monitor.push("diagnostics", {
                 "state": {"calibrated": self.calibrated, "pose_ok": self.pose_ok},
@@ -304,39 +340,120 @@ class CameraNode:
         return obs
 
     def run(self, max_frames: int | None = None) -> None:
+        """Run frame-paced capture loop with RT priority, core pinning, and manual gen-0 GC."""
         self.start_and_calibrate()
-        rt = RtLoop(self.clock, period_ns=10_000_000, priority=40, cpu=3)
+        self.rt_loop.configure_rt()
+        gc_was_enabled = gc.isenabled()
+        gc.disable()
         count = 0
-        while max_frames is None or count < max_frames:
-            rt.run_once(count, self.clock.now(), lambda _s, _t: self.step_once())
-            count += 1
+        try:
+            while max_frames is None or count < max_frames:
+                self.step_once()
+                gc.collect(0)
+                count += 1
+        finally:
+            if gc_was_enabled:
+                gc.enable()
+
+    def close(self) -> None:
+        if self._pose_worker is not None:
+            self._pose_worker.close()
+        if hasattr(self.frame_source, "close"):
+            self.frame_source.close()
+        if hasattr(self.trace_pin, "close"):
+            self.trace_pin.close()
 
 
-def main() -> None:
-    """CLI entry point (`vlt-camera`) for running with local config files."""
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point (`vlt-camera`) supporting both hardware mode and `--sim` mode."""
     import argparse
 
+    base_cfg_dir = Path(__file__).resolve().parents[1] / "config"
     parser = argparse.ArgumentParser(description="VLT Camera Node")
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--marker-map", type=Path, required=True)
-    parser.add_argument("--profile", type=Path, required=True)
+    parser.add_argument("--sim", action="store_true", help="Run without camera/Pi/PTP hardware using SimFrameSource + SimClock")
+    parser.add_argument("--config", type=Path, default=base_cfg_dir / "config.toml")
+    parser.add_argument("--marker-map", type=Path, default=base_cfg_dir / "marker_map_400mm.json")
+    parser.add_argument("--profile", type=Path, default=base_cfg_dir / "camera_profile.json")
+    parser.add_argument("--camera-id", type=int, default=None, help="Override camera_id (0, 1, 2)")
+    parser.add_argument("--frames", type=int, default=None, help="Stop cleanly after N loop frames (useful in --sim)")
+    parser.add_argument("--fps", type=float, default=100.0, help="Simulated frame rate in Hz (--sim only)")
+    parser.add_argument("--no-ball", action="store_true", help="Inject no-ball fault in --sim mode")
+    parser.add_argument("--moved-after", type=int, default=None, help="Inject >2 px camera shift after N frames in --sim mode")
+    parser.add_argument("--trace-pin", type=int, default=None, help="Override GPIO BCM pin for TracePin")
+    parser.add_argument("--inline-pose", action="store_true", help="Run PoseChecker inline instead of separate core-2 worker")
     parser.add_argument("--log-dir", type=Path, default=Path("logs"))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     cfg = Config.load(args.config, node="camera")
     setup = SetupIdentity(cfg, args.marker_map, args.profile)
-    clock = ClockStatus(sync_limit_ns=int(cfg.get("clock_sync_limit_ms", 0.5) * 1_000_000))
-    from common.sequence import SequenceTracker
-    cam_id = int(cfg.get("camera_id", 0))
-    bind_list = cfg.get("camera_bind_addrs")[str(cam_id)]
+    cam_id = int(args.camera_id if args.camera_id is not None else cfg.get("camera_id", 0))
+
+    if args.sim:
+        from camera.sim_camera import ImageFaults, SimFrameSource
+        from common.sim_clock import SimClock
+        from sim.scenario import Scenario
+
+        clock: Any = SimClock(sync_limit_ns=int(cfg.get("clock_sync_limit_ms", 0.5) * 1_000_000))
+        scenario = Scenario.swing(release_mm=130.0, duration_s=60.0, seed=1, t0_ns=clock.now(), setup_revision=setup.revision)
+        faults = ImageFaults(no_ball=args.no_ball)
+        frame_source: Any = SimFrameSource(
+            scenario=scenario,
+            camera_id=cam_id,
+            profile=setup.camera_profile,
+            clock=clock,
+            marker_map=setup.marker_map,
+            faults=faults,
+            frame_rate_hz=args.fps,
+        )
+        bind_addr = ("127.0.0.1", 0)
+        trace = TracePin(None, clock=clock)
+        use_worker = not args.inline_pose
+    else:
+        clock = ClockStatus(sync_limit_ns=int(cfg.get("clock_sync_limit_ms", 0.5) * 1_000_000))
+        clock.start_ptp_poller(poll_interval_s=0.02)
+        frame_source = FrameSource(setup.camera_profile, clock)
+        bind_list = cfg.get("camera_bind_addrs")[str(cam_id)]
+        bind_addr = (str(bind_list[0]), int(bind_list[1]))
+        pin = args.trace_pin if args.trace_pin is not None else cfg.get("trace_pin", 22)
+        trace = TracePin(pin, clock=clock)
+        use_worker = not args.inline_pose
+
     ctrl_list = cfg.get("control_addr")
-    link = StateLink((bind_list[0], int(bind_list[1])), {"control": (ctrl_list[0], int(ctrl_list[1]))}, MessageCodec(), SequenceTracker())
+    link = StateLink(bind_addr, {"control": (str(ctrl_list[0]), int(ctrl_list[1]))}, MessageCodec(), SequenceTracker())
     log = EventLog(args.log_dir / f"camera{cam_id}.jsonl", clock)
     monitor = MonitorLink(cfg, f"camera{cam_id}", clock)
-    node = CameraNode(cfg, setup, clock, link, log, monitor, camera_id=cam_id)
+
+    node = CameraNode(
+        cfg,
+        setup,
+        clock,
+        link,
+        log,
+        monitor,
+        frame_source=frame_source,
+        trace_pin=trace,
+        camera_id=cam_id,
+        use_pose_worker=use_worker,
+    )
     try:
-        node.run()
+        if args.sim and args.moved_after is not None:
+            node.start_and_calibrate()
+            limit = args.frames if args.frames is not None else (args.moved_after + 120)
+            for idx in range(limit):
+                if idx == args.moved_after:
+                    frame_source.faults.moved_camera_px = 4.0
+                node.step_once()
+        else:
+            node.run(max_frames=args.frames)
     finally:
+        if not args.sim and hasattr(clock, "stop_ptp_poller"):
+            clock.stop_ptp_poller()
+        node.close()
         log.close()
         monitor.close()
         link.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
