@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,18 @@ import numpy as np
 from common.messages import CameraCalibration
 from common.setup_identity import MarkerMap, compute_calibration_id
 from common.types import Mm, Ns, Vec3
+
+
+@dataclass(frozen=True)
+class RecordedFrameRef:
+    camera_id: int
+    frame_seq: int
+    t_exposure_ns: Ns
+    frame_path: Path
+    ball: tuple[float, float, float] | None
+    spot: tuple[float, float] | None
+    laser_on: bool
+    case: str
 
 
 def build_lookat_calibration(
@@ -125,6 +139,7 @@ class Scenario:
         rng = np.random.default_rng(self.seed)
         self._angle_rad = float(rng.uniform(0.0, math.pi))
         self._omega = math.sqrt(9810.0 / self.pendulum_len_mm)  # ~3.13 rad/s
+        self._recorded: dict[int, list[RecordedFrameRef]] = {}
 
     @staticmethod
     def swing(
@@ -150,7 +165,65 @@ class Scenario:
 
     @staticmethod
     def from_reference(path: Path) -> "Scenario":
-        raise NotImplementedError(f"Reference recording loader awaits physical recording at {path}")
+        """Load a recorded reference dataset directory (manifest.json + annotations.jsonl)."""
+        manifest_path = path / "manifest.json"
+        ann_path = path / "annotations.jsonl"
+        if not manifest_path.exists() or not ann_path.exists():
+            raise FileNotFoundError(f"Reference dataset incomplete at {path}")
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        cals: dict[int, CameraCalibration] = {}
+        for k, raw in manifest.get("calibrations", {}).items():
+            cid = int(k)
+            cals[cid] = CameraCalibration(
+                camera_id=int(raw["camera_id"]),
+                session_id=str(raw["session_id"]),
+                setup_revision=str(raw["setup_revision"]),
+                calibration_id=str(raw["calibration_id"]),
+                K=tuple(float(x) for x in raw["K"]),
+                distortion=tuple(float(x) for x in raw["distortion"]),
+                R=tuple(float(x) for x in raw["R"]),
+                t_mm=(float(raw["t_mm"][0]), float(raw["t_mm"][1]), float(raw["t_mm"][2])),
+                reprojection_error_px=float(raw["reprojection_error_px"]),
+                marker_count=int(raw["marker_count"]),
+                marker_ids=tuple(int(x) for x in raw["marker_ids"]),
+            )
+
+        rest = manifest.get("rest_position_mm", [200.0, 200.0, 150.0])
+        sc = Scenario(
+            t0_ns=int(manifest.get("t0_ns", 0)),
+            duration_s=float(manifest.get("duration_s", 10.0)),
+            release_mm=float(manifest.get("release_mm", 130.0)),
+            seed=1,
+            calibrations=cals or default_compact_calibrations(),
+            ball_radius_mm=float(manifest.get("ball_radius_mm", 20.0)),
+            rest_mm=(float(rest[0]), float(rest[1]), float(rest[2])),
+        )
+        for line in ann_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            cid = int(rec["camera_id"])
+            rel = rec.get("frame_path")
+            if not rel:
+                continue
+            b = rec.get("ball")
+            s = rec.get("spot")
+            ref = RecordedFrameRef(
+                camera_id=cid,
+                frame_seq=int(rec["frame_seq"]),
+                t_exposure_ns=int(rec["t_exposure_ns"]),
+                frame_path=path / rel,
+                ball=None if b is None else (float(b["u"]), float(b["v"]), float(b["radius_px"])),
+                spot=None if s is None else (float(s["u"]), float(s["v"])),
+                laser_on=bool(rec["laser_on"]),
+                case=str(rec.get("case", "swing")),
+            )
+            sc._recorded.setdefault(cid, []).append(ref)
+        return sc
+
+    def recorded_frames(self, camera_id: int) -> list[RecordedFrameRef]:
+        return list(self._recorded.get(int(camera_id), ()))
 
     def ball(self, t: Ns) -> Vec3 | None:
         dt_s = (int(t) - self.t0_ns) / 1e9

@@ -66,6 +66,9 @@ class SimFrameSource:
         self._model = CameraModel(self._cal)
         self._started = False
         self._seq = 0
+        self._last_read_mono_ns: int | None = None
+        self._recorded_frames = scenario.recorded_frames(self.camera_id) if hasattr(scenario, "recorded_frames") else []
+        self._recorded_idx = 0
         self._base_background: np.ndarray | None = None
         self._last_marker_shift: float = float("nan")
         self._last_image: np.ndarray | None = None
@@ -216,8 +219,42 @@ class SimFrameSource:
         del timeout_ms
         if not self._started:
             self.start()
-        if hasattr(self._clock, "advance"):
-            self._clock.advance(self._frame_period_ns)  # type: ignore[attr-defined]
+
+        # Recorded reference-dataset playback path (NF-VLT-21)
+        if self._recorded_frames:
+            if self._recorded_idx >= len(self._recorded_frames):
+                return None
+            ref = self._recorded_frames[self._recorded_idx]
+            self._recorded_idx += 1
+            bgr = cv2.imread(str(ref.frame_path), cv2.IMREAD_COLOR)
+            if bgr is None:
+                return None
+            img = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            self._last_image = img
+            t_ro = ref.t_exposure_ns + (self._row_time_ns * self.height) // 2
+            return Frame(
+                seq=ref.frame_seq,
+                image=img,
+                t_exposure_ns=ref.t_exposure_ns,
+                t_readout_ns=t_ro,
+                exposure_us=int(self.faults.exposure_us),
+                analogue_gain=float(self.faults.analogue_gain),
+            )
+
+        # Simulate newest-frame-only skipping when caller stalls > 1 frame period (CN-L13)
+        now_mono = self._clock.mono()
+        skipped = 0
+        if self._last_read_mono_ns is not None:
+            elapsed = now_mono - self._last_read_mono_ns
+            if elapsed > self._frame_period_ns:
+                skipped = elapsed // self._frame_period_ns
+        if skipped > 0:
+            self._seq = (self._seq + skipped) & 0xFFFFFFFF
+        else:
+            if hasattr(self._clock, "advance"):
+                self._clock.advance(self._frame_period_ns)  # type: ignore[attr-defined]
+        self._last_read_mono_ns = self._clock.mono()
+
         seq = self._seq
         self._seq = (self._seq + 1) & 0xFFFFFFFF
 

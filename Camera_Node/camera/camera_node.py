@@ -45,6 +45,7 @@ class CameraNode:
         trace_pin: TracePin | None = None,
         camera_id: int | None = None,
         use_pose_worker: bool = False,
+        calibration_out_path: Path | None = None,
     ) -> None:
         self.config = config
         self.setup = setup
@@ -55,6 +56,7 @@ class CameraNode:
         self.camera_id = int(camera_id if camera_id is not None else config.get("camera_id", 0))
         self.session_id: str = secrets.token_hex(16)  # 32-char hex string
         self.monitor.set_session_id(self.session_id)
+        self.calibration_out_path = calibration_out_path
 
         self.frame_source = frame_source or FrameSource(setup.camera_profile, clock)
         self.detector = Detector(setup.camera_profile)
@@ -89,8 +91,10 @@ class CameraNode:
         self._last_cal_announce_mono: MonoNs = 0
         self._last_pose_check_mono: MonoNs = 0
         self._last_image_push_mono: MonoNs = 0
+        self._last_status_push_mono: MonoNs = 0
         self._last_health_mono: MonoNs = 0
         self._last_second_mark: int | None = None
+        self._recent_frame_monos: list[MonoNs] = []
         self._recent_events: list[dict[str, Any]] = []
         self._event_counts: dict[str, int] = {}
         self.observations_sent: int = 0
@@ -98,6 +102,7 @@ class CameraNode:
 
         self._cal_announce_period_ns = int(float(config.get("calibration_announce_period_ms", 500.0)) * 1_000_000)
         self._pose_period_ns = int(float(config.get("pose_check_period_s", 1.0)) * 1_000_000_000)
+        self._status_period_ns = 50_000_000  # <= 20 Hz per 20-concept.v2.md §11.1
         img_rate = float(config.get("monitor_image_rate_hz", 5.0))
         self._image_period_ns = int(1_000_000_000 / img_rate) if img_rate > 0 else 0
         self._monitor_w, self._monitor_h = [int(x) for x in config.get("monitor_image_size", [320, 240])]
@@ -161,6 +166,8 @@ class CameraNode:
         self.pose_ok = True
         self.last_pose_error_px = cal.reprojection_error_px
         self._install_marker_masks(cal)
+        if self.calibration_out_path is not None:
+            self.setup.store(self.calibration_out_path, cal)
         self.announce_calibration()
         return cal
 
@@ -323,6 +330,33 @@ class CameraNode:
 
         self._push_monitor_image(seq, frame.t_exposure_ns, frame.image, det)
 
+        self._recent_frame_monos.append(now_mono)
+        cutoff = now_mono - 1_000_000_000
+        while len(self._recent_frame_monos) > 1 and self._recent_frame_monos[0] < cutoff:
+            self._recent_frame_monos.pop(0)
+        if len(self._recent_frame_monos) >= 2:
+            span_s = max(1e-6, (self._recent_frame_monos[-1] - self._recent_frame_monos[0]) / 1e9)
+            fps_est = round((len(self._recent_frame_monos) - 1) / span_s, 2)
+        else:
+            fps_est = 0.0
+
+        if now_mono - self._last_status_push_mono >= self._status_period_ns:
+            self._last_status_push_mono = now_mono
+            reproj_val = float(self.last_pose_error_px) if np.isfinite(self.last_pose_error_px) else 999.0
+            self.monitor.push("status", {
+                "calibrated": self.calibrated,
+                "calibration_id": self.calibration.calibration_id if self.calibration is not None else None,
+                "pose_ok": self.pose_ok,
+                "reprojection_px": round(reproj_val, 3),
+                "frame_rate_fps": fps_est,
+                "ball_seen": det.ball is not None,
+                "spot_seen": det.spot is not None,
+                "exposure_us": frame.exposure_us,
+                "analogue_gain": frame.analogue_gain,
+                "synced": sync.synced,
+                "clock_offset_ns": str(sync.offset_ns),
+            })
+
         if now_mono - self._last_health_mono >= 1_000_000_000:
             self._last_health_mono = now_mono
             self.health.loops["camera_action"] = {
@@ -364,6 +398,28 @@ class CameraNode:
             self.trace_pin.close()
 
 
+def load_setup_or_log(
+    config_path: Path,
+    marker_map_path: Path,
+    profile_path: Path,
+    log: EventLog,
+) -> tuple[Config, SetupIdentity] | None:
+    """Validate installation config, marker map, and camera profile; log setup_invalid on failure."""
+    from common.config import ConfigError
+    from common.setup_identity import SetupError
+
+    try:
+        cfg = Config.load(config_path, node="camera")
+        setup = SetupIdentity(cfg, marker_map_path, profile_path)
+        return cfg, setup
+    except ConfigError as exc:
+        log.event("setup_invalid", reason=f"{exc.key}: {exc.rule}", file=str(config_path), rule=exc.rule)
+        return None
+    except SetupError as exc:
+        log.event("setup_invalid", reason=exc.reason, file=exc.file, rule=exc.reason)
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point (`vlt-camera`) supporting both hardware mode and `--sim` mode."""
     import argparse
@@ -384,8 +440,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log-dir", type=Path, default=Path("logs"))
     args = parser.parse_args(argv)
 
-    cfg = Config.load(args.config, node="camera")
-    setup = SetupIdentity(cfg, args.marker_map, args.profile)
+    boot_clock: Any = ClockStatus()
+    boot_log = EventLog(args.log_dir / "startup.jsonl", boot_clock)
+    loaded = load_setup_or_log(args.config, args.marker_map, args.profile, boot_log)
+    boot_log.flush()
+    boot_log.close()
+    if loaded is None:
+        return 2
+    cfg, setup = loaded
     cam_id = int(args.camera_id if args.camera_id is not None else cfg.get("camera_id", 0))
 
     if args.sim:
@@ -434,6 +496,7 @@ def main(argv: list[str] | None = None) -> int:
         trace_pin=trace,
         camera_id=cam_id,
         use_pose_worker=use_worker,
+        calibration_out_path=args.log_dir / f"camera{cam_id}_calibration.json",
     )
     try:
         if args.sim and args.moved_after is not None:

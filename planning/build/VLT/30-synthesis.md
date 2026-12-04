@@ -2,9 +2,9 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 3
+revision: 4
 created: 2026-12-04T22:15
-updated: 2026-12-04T22:28
+updated: 2026-12-04T22:36
 input: VLT/20-concept.v2.md@1 (version 0.2)
 feature: VLT
 git: yes
@@ -84,12 +84,12 @@ _Sections 13–16 of the MANIFEST document structure plus the slice log. Written
 ### S2 & S4 (camera node, detector, calibrator, pose checker — hardware-free + hardware hooks)
 
 - **Traces to:** F-VLT-1, F-VLT-2, F-VLT-12, F-VLT-17, F-VLT-24, F-VLT-28, F-VLT-38, F-VLT-43, F-VLT-44, NF-VLT-5, NF-VLT-6, NF-VLT-8, NF-VLT-13, NF-VLT-17, NF-VLT-22, NF-VLT-27, NF-VLT-28, NF-VLT-29
-- **Red:** `Camera_Node/tests/test_detector.py`, `Camera_Node/tests/test_calibrator_and_pose.py`, `Camera_Node/tests/test_camera_node_e2e.py`, `Camera_Node/tests/test_common_contracts.py` (`pmc` poller, `PoseCheckWorker`, `--sim` CLI)
-- **Green:** `Camera_Node/camera/` (`frame_source.py` `BGR888`/`CLOCK_BOOTTIME` fix, `detector.py`, `calibrator.py` optional distortion fit, `pose_checker.py` + `PoseCheckWorker` core-2 process, `camera_node.py` frame-paced loop + `--sim` CLI, `sim_camera.py`), `Camera_Node/common/clock_status.py` (`pmc` 20 ms poller), `Camera_Node/common/trace_pin.py` (10 µs / 1 ms pulses), `Camera_Node/deploy/` (`setup_pi.sh`, `vlt-camera@.service`, `ptp4l-slave.conf`)
+- **Red:** `Camera_Node/tests/test_detector.py`, `Camera_Node/tests/test_calibrator_and_pose.py`, `Camera_Node/tests/test_camera_node_e2e.py`, `Camera_Node/tests/test_common_contracts.py` (`pmc` poller, `PoseCheckWorker`, `--sim` CLI, `CN-L7/L9/L12/L13/L14`, reference dataset replay, `CN-T7`)
+- **Green:** `Camera_Node/camera/` (`frame_source.py` `BGR888`/`CLOCK_BOOTTIME` fix, `detector.py`, `calibrator.py` optional distortion fit, `pose_checker.py` + `PoseCheckWorker` core-2 process, `camera_node.py` frame-paced loop + `"status"` telemetry + calibration store + `setup_invalid` handling + `--sim` CLI, `sim_camera.py` PNG replay + newest-frame skipping), `Camera_Node/common/clock_status.py` (`pmc` 20 ms poller), `Camera_Node/common/trace_pin.py` (10 µs / 1 ms pulses), `Camera_Node/sim/reference_dataset.py`, `Camera_Node/tools/check_timing_offset.py`, `Camera_Node/deploy/` (`setup_pi.sh`, `vlt-camera@.service`, `ptp4l-slave.conf`), `Camera_Node/README.md`, `Camera_Node/STATUS_AND_TEAM_SYNC.md`
 - **Refactor:** 2× supersampled ArUco perspective rendering in `SimFrameSource` (`0.24–0.34 px` RMS), constrained distortion flags (`CALIB_FIX_K1/K2/K3` default) in `Calibrator`, and isolated package under `Camera_Node/`.
-- **Tests:** 19 passed / 19 total (`PYTHONPATH=Camera_Node python -m unittest discover -s Camera_Node/tests -p "test_*.py" -v`)
+- **Tests:** 22 passed / 22 total (`PYTHONPATH=Camera_Node python -m unittest discover -s Camera_Node/tests -p "test_*.py" -v`, 8.02 s)
 - **Requirements discovered:** none (`FrameSource` live `picamera2` execution, `ptp4l` on Pi 3, Pi 3 WCET `≤ 4 ms`, physical `marker_map` measurements, and `OQ-18` remain pending target hardware/team review)
-- **Scripts / tools added:** registered `Camera Pi setup script` in `planning/build/deployment.md` and `CameraNode standalone --sim runner` in `planning/build/test_tooling.md`
+- **Scripts / tools added:** registered `Camera Pi setup script` in `planning/build/deployment.md`, and `CameraNode standalone --sim runner` + `Reference dataset & CN-T7 offset tools` in `planning/build/test_tooling.md`
 - **Minutes:** ~30
 
 ## 14. Synthesis Gap Analysis

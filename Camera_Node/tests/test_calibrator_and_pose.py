@@ -74,6 +74,32 @@ class CalibratorAndPoseTests(unittest.TestCase):
             calibrator.calibrate(iter([sim.full_frame()]), deadline=clock.mono() - 1)
         self.assertEqual(ctx_timeout.exception.reason, "timeout")
 
+        # CN-L9: markers on one plane only (floor) -> too_few_markers
+        floor_only_markers = [
+            {"id": m.marker_id, "plane": m.plane, "corners_mm": [list(c) for c in m.corners_mm]}
+            for m in self.marker_map.markers.values()
+            if m.plane == "floor"
+        ]
+        # Build a MarkerMap with >= 8 entries in dict (using dummy off-screen second plane)
+        # while rendering only the 4 floor markers in the frame.
+        one_plane_sim = SimFrameSource(
+            scenario,
+            0,
+            self.profile,
+            clock,
+            marker_map=MarkerMap(
+                dictionary=self.marker_map.dictionary,
+                coded_square_mm=self.marker_map.coded_square_mm,
+                white_margin_mm=self.marker_map.white_margin_mm,
+                markers={m["id"]: self.marker_map.markers[m["id"]] for m in floor_only_markers},
+            ),
+            faults=ImageFaults(no_ball=True, laser_off=True),
+        )
+        one_plane_sim.start()
+        with self.assertRaises(CalibrationFailed) as ctx_1plane:
+            calibrator.calibrate(iter([one_plane_sim.full_frame()]), deadline=clock.mono() + 5_000_000_000)
+        self.assertEqual(ctx_1plane.exception.reason, "too_few_markers")
+
     def test_pose_checker_detects_shift_over_2px(self) -> None:
         clock = SimClock()
         scenario = Scenario.swing(duration_s=1.0, t0_ns=clock.now())
