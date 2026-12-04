@@ -1,0 +1,112 @@
+"""Tests for Calibrator (ArUco 12-marker 400 mm cube) and PoseChecker."""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+SRC_DIR = Path(__file__).resolve().parents[1]
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from camera.calibrator import CalibrationFailed, Calibrator  # noqa: E402
+from camera.pose_checker import PoseChecker  # noqa: E402
+from camera.sim_camera import ImageFaults, SimFrameSource  # noqa: E402
+from common.setup_identity import MarkerMap  # noqa: E402
+from common.sim_clock import SimClock  # noqa: E402
+from sim.scenario import Scenario  # noqa: E402
+
+
+class CalibratorAndPoseTests(unittest.TestCase):
+    def setUp(self) -> None:
+        cfg_dir = SRC_DIR / "config"
+        self.profile = json.loads((cfg_dir / "camera_profile.json").read_text(encoding="utf-8"))
+        self.marker_map = MarkerMap.load(cfg_dir / "marker_map_400mm.json")
+
+    def test_calibrate_all_three_cameras_from_rendered_markers(self) -> None:
+        for cam_id in (0, 1, 2):
+            clock = SimClock()
+            scenario = Scenario.swing(duration_s=1.0, t0_ns=clock.now())
+            sim = SimFrameSource(
+                scenario,
+                cam_id,
+                self.profile,
+                clock,
+                marker_map=self.marker_map,
+                faults=ImageFaults(no_ball=True, laser_off=True),
+            )
+            sim.start()
+            calibrator = Calibrator(self.marker_map, self.profile, cam_id, clock=clock)
+            img = sim.full_frame()
+            cal = calibrator.calibrate(iter([img]), deadline=clock.mono() + 5_000_000_000)
+
+            self.assertLessEqual(cal.reprojection_error_px, 0.5)
+            self.assertGreaterEqual(cal.marker_count, 8)
+            true_t = np.asarray(scenario.calibrations[cam_id].t_mm)
+            est_t = np.asarray(cal.t_mm)
+            # Recovered camera optical centre within a few mm of ground truth
+            self.assertLess(float(np.linalg.norm(est_t - true_t)), 25.0)
+
+    def test_calibration_failure_modes(self) -> None:
+        clock = SimClock()
+        scenario = Scenario.swing(duration_s=1.0, t0_ns=clock.now())
+        sim = SimFrameSource(
+            scenario,
+            0,
+            self.profile,
+            clock,
+            marker_map=self.marker_map,
+            render_markers=False,
+            faults=ImageFaults(no_ball=True, laser_off=True),
+        )
+        sim.start()
+        calibrator = Calibrator(self.marker_map, self.profile, 0, clock=clock)
+
+        with self.assertRaises(CalibrationFailed) as ctx:
+            calibrator.calibrate(iter([sim.full_frame()]), deadline=clock.mono() + 5_000_000_000)
+        self.assertEqual(ctx.exception.reason, "too_few_markers")
+
+        with self.assertRaises(CalibrationFailed) as ctx_timeout:
+            calibrator.calibrate(iter([sim.full_frame()]), deadline=clock.mono() - 1)
+        self.assertEqual(ctx_timeout.exception.reason, "timeout")
+
+    def test_pose_checker_detects_shift_over_2px(self) -> None:
+        clock = SimClock()
+        scenario = Scenario.swing(duration_s=1.0, t0_ns=clock.now())
+        sim = SimFrameSource(
+            scenario,
+            0,
+            self.profile,
+            clock,
+            marker_map=self.marker_map,
+            faults=ImageFaults(no_ball=True, laser_off=True),
+        )
+        sim.start()
+        calibrator = Calibrator(self.marker_map, self.profile, 0, clock=clock)
+        cal = calibrator.calibrate(iter([sim.full_frame()]), deadline=clock.mono() + 5_000_000_000)
+
+        checker = PoseChecker(self.marker_map, max_error_px=2.0)
+
+        ok0, err0 = checker.check(sim.full_frame(), cal)
+        self.assertTrue(ok0)
+        self.assertLessEqual(err0, 0.5)
+
+        # 1 px shift -> still valid
+        sim.faults.moved_camera_px = 1.0
+        ok1, err1 = checker.check(sim.render_at(clock.now()), cal)
+        self.assertTrue(ok1)
+        self.assertLessEqual(err1, 2.0)
+
+        # 3.5 px shift -> flagged moved
+        sim.faults.moved_camera_px = 3.5
+        ok3, err3 = checker.check(sim.render_at(clock.now()), cal)
+        self.assertFalse(ok3)
+        self.assertGreater(err3, 2.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

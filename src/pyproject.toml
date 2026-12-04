@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vlt"
+version = "0.2.0"
+description = "Voxel Camera with Laser Tracking (VLT) — camera node, simulators, and shared contracts"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.24",
+    "opencv-python>=4.8",
+]
+
+[project.optional-dependencies]
+camera-hw = ["picamera2"]
+test = ["pytest>=7.4"]
+
+[project.scripts]
+vlt-camera = "camera.camera_node:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["common*", "camera*", "sim*"]

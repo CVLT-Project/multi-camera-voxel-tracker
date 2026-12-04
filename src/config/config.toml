@@ -1,0 +1,50 @@
+# Default installation configuration for the accepted ADR-VLT-026 compact 400 mm setup
+
+profile = "demo"
+dry_run = "none"
+record_session = false
+
+cube_size_mm = [400.0, 400.0, 400.0]
+rest_position_mm = [200.0, 200.0, 150.0]
+ball_radius_mm = 20.0
+release_speed_mm_s = 100.0
+
+fusion_period_ms = 10.0
+placement_lead_ms = 5.0
+observation_max_age_ms = 25.0
+exposure_skew_max_ms = 20.0
+prediction_horizon_max_ms = 45.0
+target_expiry_ms = 12.0
+sync_status_max_age_ms = 100.0
+laser_timeout_ms = 100
+clock_sync_limit_ms = 0.5
+
+galvo_scan_max_attempts = 2
+safety_fault_latch_count = 3
+safety_fault_latch_window_s = 60.0
+auto_rearm_holdoff_ms = 2000
+galvo_watchdog_s = 1.0
+run_start_amplitude_mm = 100.0
+run_end_amplitude_mm = 50.0
+
+pose_check_period_s = 1.0
+pose_check_max_error_px = 2.0
+calibration_timeout_s = 10.0
+calibration_max_reprojection_px = 0.5
+calibration_announce_period_ms = 500.0
+
+monitor_port = 5005
+monitor_image_rate_hz = 5.0
+monitor_image_size = [320, 240]
+store_images = false
+log_max_mb = 50
+
+control_addr = ["127.0.0.1", 5001]
+
+[camera_bind_addrs]
+"0" = ["127.0.0.1", 5010]
+"1" = ["127.0.0.1", 5011]
+"2" = ["127.0.0.1", 5012]
+
+[camera]
+camera_id = 0

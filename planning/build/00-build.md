@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 45
+revision: 46
 created: 2026-11-02T15:27
-updated: 2026-12-03T10:00
+updated: 2026-12-04T22:15
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -37,7 +37,7 @@ register: —
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
 | 2 | concept | VLT/20-concept.v2.md (v1: VLT/20-concept.md@35) | done | 1 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
-| 3 | synthesis | VLT/30-synthesis.md | open | — | | | |
+| 3 | synthesis | VLT/30-synthesis.md | in_progress | 1 | 2026-12-04T22:15 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
 ### Gates VLT
