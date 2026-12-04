@@ -8,7 +8,7 @@
 
 ## 1. Current Implementation Status
 
-### What Is Built & Tested Offline (`22 / 22` tests passing)
+### What Is Built & Tested Offline (`24 / 24` tests passing)
 All camera-node logic, wire contracts, simulators, and offline verification tools run without Pi/camera hardware:
 
 - **Core camera modules (`Camera_Node/camera/`):**
@@ -16,9 +16,9 @@ All camera-node logic, wire contracts, simulators, and offline verification tool
   - `Detector` (vectorized NumPy/OpenCV ball + red-excess spot detection, spot-on-ball handling, circularity rejection of non-ball blobs, static ArUco marker masking, inter-frame rolling-shutter rectification).
   - `Calibrator` (startup `DICT_4X4_50` calibration `≤ 10 s`, `≥ 4` markers on `≥ 2` planes, `reprojection_error_px ≤ 0.5 px`, atomic disk persistence via `SetupIdentity.store()`).
   - `PoseChecker` + `PoseCheckWorker` (separate low-priority core-2 process, `> 2 px` median corner shift detection).
-  - `CameraNode` (frame-paced loop, `SCHED_FIFO`/core-3/GC-slack via `RtLoop`, `Observation` every frame, `CameraCalibration` every `500 ms`, `MonitorMessage` `status` `≤ 20 Hz` / `image` `≤ 5 Hz` / `health` & `diagnostics` `1 Hz` / `event` + mirror stream, `TracePin` `10 µs` & `1 ms` pulses, and `--sim` CLI flag).
+  - `CameraNode` (frame-paced loop, `SCHED_FIFO`/core-3/GC-slack via `RtLoop`, `Observation` every frame, `CameraCalibration` every `500 ms`, `MonitorMessage` `status` `≤ 20 Hz` / `image` `≤ 5 Hz` / `health` & `diagnostics` `1 Hz` / `event` + mirror stream, `TracePin` `10 µs` & `1 ms` pulses, `--sim`, `--save-images`, `--dump-obs`, and `--verbose` CLI flags).
 - **Simulators & Tools (`Camera_Node/sim/`, `Camera_Node/tools/`):**
-  - `CameraModel` (`Camera_Node/common/camera_model.py`), `Scenario` (including `Scenario.from_reference()`), `SimFrameSource` (2× supersampled ArUco + PNG playback + newest-frame skipping), `CameraNodeSim` (UDP `S1` peer simulator with `MessageFaults`), `reference_dataset.py` (NF-VLT-21 PNG+JSONL export/validator), and `check_timing_offset.py` (`CN-T7` offline timing-offset fitter).
+  - `CameraModel` (`Camera_Node/common/camera_model.py`), `Scenario` (including `Scenario.from_reference()`), `SimFrameSource` (2× supersampled ArUco + PNG playback + newest-frame skipping), `CameraNodeSim` (UDP `S1` peer simulator with `MessageFaults`), `reference_dataset.py` (NF-VLT-21 PNG+JSONL export/validator), `check_timing_offset.py` (`CN-T7` offline timing-offset fitter), and `generate_markers.py` (exact-scale A4 PDF `Camera_Node/config/markers_400mm_a4.pdf` + PNG sheets for `DICT_4X4_50` IDs `0..11`).
 - **Pi 3 Hardware Support (`Camera_Node/common/clock_status.py`, `Camera_Node/deploy/`):**
   - Background `20 ms` `ptp4l` (`pmc`) poller, `TracePin` GPIO pulse timing, `setup_pi.sh`, `vlt-camera@.service`, `ptp4l-slave.conf`.
 

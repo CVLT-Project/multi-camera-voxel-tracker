@@ -21,4 +21,4 @@ vlt-camera = "camera.camera_node:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["common*", "camera*", "sim*"]
+include = ["common*", "camera*", "sim*", "tools*"]

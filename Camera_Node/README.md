@@ -112,8 +112,12 @@ Common `--sim` options:
 
 `CameraNodeSim` in `sim/camera_node_sim.py` streams `Observation` and `CameraCalibration` datagrams directly from `Scenario` without image rendering or `Detector`, supporting `MessageFaults` (`drop_every_n`, `duplicate_every_n`, `reorder_swap`, `corrupt_every_n`, `force_unsynced`, `clock_offset_ns`). See `tests/test_camera_node_e2e.py::test_camera_node_sim_udp_with_faults` for usage.
 
-### D. Reference Dataset & `CN-T7` Timing Offset Tools
+### D. Reference Dataset, Printable Markers & `CN-T7` Tools
 
+- **Print-ready ArUco markers (`DICT_4X4_50`, IDs `0..11`):** Already generated at [config/markers_400mm_a4.pdf](config/markers_400mm_a4.pdf) (`12` A4 pages, exact `90 × 90 mm` coded square + `15 mm` white quiet margin, `TOP`/`RIGHT` cube-axis arrows, and a `100.0 mm` print-scale verification bar). Regenerate PDF or PNG sheets with:
+  ```bash
+  PYTHONPATH=Camera_Node python3 -m tools.generate_markers --out-pdf Camera_Node/config/markers_400mm_a4.pdf
+  ```
 - **Export / Validate reference packs (`NF-VLT-21`):** `sim.reference_dataset.export_synthetic_reference()` and `validate_reference_dataset()`, loaded back via `Scenario.from_reference(path)` + `SimFrameSource`.
 - **Estimate per-camera exposure timestamp offset (`CN-T7`):** `tools.check_timing_offset.estimate_camera_time_offset(target_cam_id, observations_by_cam, calibrations)` checks whether a camera's time offset relative to the peer pair stays within `±0.5 ms`.
 
@@ -127,7 +131,7 @@ Common `--sim` options:
   - `camera0`: `(−1440, 200, 810)` mm
   - `camera1`: `(200, −1440, 810)` mm
   - `camera2`: `(490, −240, 1760)` mm (oriented with image top toward `+y` so all `8` floor/far-y markers sit well inside `640 × 480`)
-- Markers: `12` ArUco `DICT_4X4_50` (`90 mm` coded square + `15 mm` white margin), measured to `≤ 2 mm` into `config/marker_map_400mm.json`.
+- Markers: Print [config/markers_400mm_a4.pdf](config/markers_400mm_a4.pdf) at **100% scale ("Actual size")** — `12` ArUco `DICT_4X4_50` (`90 mm` coded square + `15 mm` white margin), following each sheet's `TOP`/`RIGHT` arrows and measuring mounted corners to `≤ 2 mm` into `config/marker_map_400mm.json`.
 - Trace pin: `BCM22` (physical header pin 15, ground pin 6) → Logic Analyzer profile A channel `4`/`5`/`6`.
 
 ### Step 2 — Provision the Pi
