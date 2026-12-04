@@ -12,7 +12,7 @@ git: yes
 
 # VLT Synthesis — Test Concept, Slice Log, Gap Analysis
 
-_Sections 13–16 of the MANIFEST document structure plus the slice log. Written before the first line of product code (Section 13), updated after every slice (slice log), closed by the gap analysis (Section 14). Scope so far: hardware-free implementation and independent testability of the camera stack and its shared `common/` contracts (S1 camera simulator/contracts, S2 camera node on `SimFrameSource`, S4 calibration/pose-check on synthetic rendered frames)._
+_Sections 13–16 of the MANIFEST document structure plus the slice log. Written before the first line of product code (Section 13), updated after every slice (slice log), closed by the gap analysis (Section 14). Scope so far: hardware-free implementation and independent testability of the camera stack and its shared `common/` contracts, isolated under `Camera_Node/` (matching `Laser_Galvo_Node/` isolation) so it does not interfere with other teams' work in `src/` (S1 camera simulator/contracts, S2 camera node on `SimFrameSource`, S4 calibration/pose-check on synthetic rendered frames)._
 
 ## 13. Test Concept & TDD Contract
 
@@ -41,14 +41,14 @@ _Sections 13–16 of the MANIFEST document structure plus the slice log. Written
 
 ### Synthetic test data strategy
 
-- Deterministic `Scenario` (`src/sim/scenario.py`) generates ground-truth 3D ball swings within the `ADR-VLT-026` compact envelope (`400 mm` cube, `40 mm` ball, `100–150 mm` deflection), laser spot positions, and exact camera calibrations for `camera0..2`.
-- `SimFrameSource` (`src/camera/sim_camera.py`) renders `640 × 480` RGB8 frames on the fly using `CameraModel`, `cv2.aruco.generateImageMarker` (`DICT_4X4_50`), perspective warp (`cv2.warpPerspective`), rolling-shutter row time evaluation, and deterministic image-fault injection (`ImageFaults`).
-- Golden compact-setup `marker_map.json` (12 markers, `90 mm` coded square) and installation `config.toml` stored under `src/config/`.
+- Deterministic `Scenario` (`Camera_Node/sim/scenario.py`) generates ground-truth 3D ball swings within the `ADR-VLT-026` compact envelope (`400 mm` cube, `40 mm` ball, `100–150 mm` deflection), laser spot positions, and exact camera calibrations for `camera0..2`.
+- `SimFrameSource` (`Camera_Node/camera/sim_camera.py`) renders `640 × 480` RGB8 frames on the fly using `CameraModel`, `cv2.aruco.generateImageMarker` (`DICT_4X4_50`), perspective warp (`cv2.warpPerspective`), rolling-shutter row time evaluation, and deterministic image-fault injection (`ImageFaults`).
+- Golden compact-setup `marker_map.json` (12 markers, `90 mm` coded square) and installation `config.toml` stored under `Camera_Node/config/`.
 
 ### CI constraints
 
 - No LLM calls, no internet access, no target Pi/camera hardware required (`picamera2` imported lazily inside `FrameSource.start()`).
-- Runs offline via `python -m unittest discover -s src/tests -p "test_*.py"` (and compatible with `pytest src/tests`) using Python 3.12+, `numpy`, and `opencv-python`.
+- Runs offline via `python -m unittest discover -s Camera_Node/tests -p "test_*.py"` (and compatible with `pytest Camera_Node/tests`) using Python 3.12+, `numpy`, and `opencv-python`.
 - Total suite runtime target: `< 30 s`.
 
 ### Test coverage matrix
@@ -73,21 +73,21 @@ _Sections 13–16 of the MANIFEST document structure plus the slice log. Written
 ### S1 (camera boundary & shared `common/` contracts, partial) — hardware-free
 
 - **Traces to:** F-VLT-3, F-VLT-6, F-VLT-12, F-VLT-17, F-VLT-20, F-VLT-22, F-VLT-23, F-VLT-24, NF-VLT-14, NF-VLT-22, NF-VLT-27, NF-VLT-31
-- **Red:** `src/tests/test_common_contracts.py`, `src/tests/test_camera_model.py`, `src/tests/test_camera_node_e2e.py::test_camera_node_sim_udp_with_faults`
-- **Green:** `src/pyproject.toml`, `src/common/*` (`types.py`, `messages.py`, `sequence.py`, `udp_link.py`, `clock_status.py`, `sim_clock.py`, `config.py`, `setup_identity.py`, `camera_model.py`, `event_log.py`, `monitor_link.py`, `node_health.py`, `rt_loop.py`, `trace_pin.py`), `src/sim/` (`scenario.py`, `camera_node_sim.py`), `src/config/` (`config.toml`, `marker_map_400mm.json`, `camera_profile.json`)
+- **Red:** `Camera_Node/tests/test_common_contracts.py`, `Camera_Node/tests/test_camera_model.py`, `Camera_Node/tests/test_camera_node_e2e.py::test_camera_node_sim_udp_with_faults`
+- **Green:** `Camera_Node/pyproject.toml`, `Camera_Node/common/*` (`types.py`, `messages.py`, `sequence.py`, `udp_link.py`, `clock_status.py`, `sim_clock.py`, `config.py`, `setup_identity.py`, `camera_model.py`, `event_log.py`, `monitor_link.py`, `node_health.py`, `rt_loop.py`, `trace_pin.py`), `Camera_Node/sim/` (`scenario.py`, `camera_node_sim.py`), `Camera_Node/config/` (`config.toml`, `marker_map_400mm.json`, `camera_profile.json`)
 - **Refactor:** Verified `Camera 2` look-at roll orientation (`up_hint=(0, 1, 0)`) so all 8 floor/far-y markers fit inside the `640×480` view.
-- **Tests:** 17 passed / 17 total (`PYTHONPATH=src python -m unittest discover -s src/tests -p "test_*.py" -v`)
+- **Tests:** 17 passed / 17 total (`PYTHONPATH=Camera_Node python -m unittest discover -s Camera_Node/tests -p "test_*.py" -v`)
 - **Requirements discovered:** none (`OQ-18` moved-camera wire revocation remains open from `20-concept.v2.md`; `CameraNode` currently stops `CameraCalibration` broadcasts and marks local state uncalibrated on `> 2 px` shift)
-- **Scripts / tools added:** registered `Hardware-free VLT test suite` in `planning/build/test_tooling.md`
+- **Scripts / tools added:** registered `Hardware-free VLT camera test suite` in `planning/build/test_tooling.md`
 - **Minutes:** ~15
 
 ### S2 & S4 (camera node, detector, calibrator, pose checker — hardware-free)
 
 - **Traces to:** F-VLT-1, F-VLT-2, F-VLT-12, F-VLT-17, F-VLT-24, F-VLT-28, F-VLT-38, F-VLT-43, F-VLT-44, NF-VLT-6, NF-VLT-8, NF-VLT-17, NF-VLT-22, NF-VLT-27
-- **Red:** `src/tests/test_detector.py`, `src/tests/test_calibrator_and_pose.py`, `src/tests/test_camera_node_e2e.py`
-- **Green:** `src/camera/` (`frame_source.py`, `detector.py`, `calibrator.py`, `pose_checker.py`, `camera_node.py`, `sim_camera.py`)
-- **Refactor:** 2× supersampled ArUco perspective rendering in `SimFrameSource` (`0.24–0.34 px` RMS) and constrained distortion flags (`CALIB_FIX_K1/K2/K3`) in `Calibrator` to avoid overfitting distortion on static single-view cube frames.
-- **Tests:** 17 passed / 17 total (`PYTHONPATH=src python -m unittest discover -s src/tests -p "test_*.py" -v`, 3.80 s)
+- **Red:** `Camera_Node/tests/test_detector.py`, `Camera_Node/tests/test_calibrator_and_pose.py`, `Camera_Node/tests/test_camera_node_e2e.py`
+- **Green:** `Camera_Node/camera/` (`frame_source.py`, `detector.py`, `calibrator.py`, `pose_checker.py`, `camera_node.py`, `sim_camera.py`)
+- **Refactor:** 2× supersampled ArUco perspective rendering in `SimFrameSource` (`0.24–0.34 px` RMS) and constrained distortion flags (`CALIB_FIX_K1/K2/K3`) in `Calibrator` to avoid overfitting distortion on static single-view cube frames; isolated package under `Camera_Node/`.
+- **Tests:** 17 passed / 17 total (`PYTHONPATH=Camera_Node python -m unittest discover -s Camera_Node/tests -p "test_*.py" -v`)
 - **Requirements discovered:** none (`FrameSource` hardware `picamera2` path, Pi 3 WCET `≤ 4 ms`, and physical `marker_map` measurements remain pending target hardware)
 - **Scripts / tools added:** none beyond S1 test suite registration
 - **Minutes:** ~20
