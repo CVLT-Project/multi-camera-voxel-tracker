@@ -196,8 +196,11 @@ class CameraNodeE2ETests(unittest.TestCase):
             ])
             self.assertEqual(rc, 0)
             self.assertTrue((Path(tmp) / "camera0.jsonl").exists())
-            saved_pngs = list((Path(tmp) / "frames").glob("cam0_*.png"))
+            self.assertTrue((Path(tmp) / "camera0_observations.jsonl").exists())
+            saved_pngs = [p for p in (Path(tmp) / "frames").glob("cam0_*.png") if not p.name.endswith("_detected.png")]
+            overlay_pngs = list((Path(tmp) / "frames").glob("cam0_*_detected.png"))
             self.assertEqual(len(saved_pngs), 12)
+            self.assertEqual(len(overlay_pngs), 12)
 
             rc_moved = camera_main([
                 "--sim",

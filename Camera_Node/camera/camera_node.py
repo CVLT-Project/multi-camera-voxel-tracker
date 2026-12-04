@@ -47,6 +47,8 @@ class CameraNode:
         use_pose_worker: bool = False,
         calibration_out_path: Path | None = None,
         save_images_dir: Path | None = None,
+        verbose: bool = False,
+        dump_obs_path: Path | None = None,
     ) -> None:
         self.config = config
         self.setup = setup
@@ -59,6 +61,11 @@ class CameraNode:
         self.monitor.set_session_id(self.session_id)
         self.calibration_out_path = calibration_out_path
         self.save_images_dir = save_images_dir
+        self.verbose = bool(verbose)
+        self._dump_obs_fh = None
+        if dump_obs_path is not None:
+            dump_obs_path.parent.mkdir(parents=True, exist_ok=True)
+            self._dump_obs_fh = dump_obs_path.open("w", encoding="utf-8")
         if self.save_images_dir is not None:
             self.save_images_dir.mkdir(parents=True, exist_ok=True)
 
@@ -103,6 +110,8 @@ class CameraNode:
         self._event_counts: dict[str, int] = {}
         self.observations_sent: int = 0
         self.calibrations_sent: int = 0
+        self.balls_detected: int = 0
+        self.spots_detected: int = 0
 
         self._cal_announce_period_ns = int(float(config.get("calibration_announce_period_ms", 500.0)) * 1_000_000)
         self._pose_period_ns = int(float(config.get("pose_check_period_s", 1.0)) * 1_000_000_000)
@@ -332,9 +341,38 @@ class CameraNode:
         elif self.calibrated and (now_mono - self._last_pose_check_mono >= self._pose_period_ns):
             self.run_pose_check(frame.image)
 
+        if det.ball is not None:
+            self.balls_detected += 1
+        if det.spot is not None:
+            self.spots_detected += 1
+
+        if self._dump_obs_fh is not None:
+            try:
+                self._dump_obs_fh.write(self._codec.encode(obs).decode("utf-8") + "\n")
+            except ValueError:
+                pass
+
+        if self.verbose:
+            b_str = f"({det.ball[0]:.1f}, {det.ball[1]:.1f}, r={det.ball[2]:.1f})" if det.ball else "None"
+            s_str = f"({det.spot[0]:.1f}, {det.spot[1]:.1f})" if det.spot else "None"
+            print(f"[cam{self.camera_id} seq={seq}] ball={b_str} spot={s_str} cal={self.calibrated} synced={sync.synced}")
+
         if self.save_images_dir is not None:
             out_png = self.save_images_dir / f"cam{self.camera_id}_{seq:06d}.png"
-            cv2.imwrite(str(out_png), cv2.cvtColor(frame.image, cv2.COLOR_RGB2BGR))
+            bgr_raw = cv2.cvtColor(frame.image, cv2.COLOR_RGB2BGR)
+            cv2.imwrite(str(out_png), bgr_raw)
+
+            overlay_img = bgr_raw.copy()
+            if det.ball is not None:
+                bx, by, br = int(round(det.ball[0])), int(round(det.ball[1])), max(2, int(round(det.ball[2])))
+                cv2.circle(overlay_img, (bx, by), br, (0, 220, 0), 2, cv2.LINE_AA)
+                cv2.drawMarker(overlay_img, (bx, by), (0, 220, 0), cv2.MARKER_CROSS, 12, 1, cv2.LINE_AA)
+            if det.spot is not None:
+                sx, sy = int(round(det.spot[0])), int(round(det.spot[1]))
+                cv2.drawMarker(overlay_img, (sx, sy), (255, 255, 0), cv2.MARKER_TILTED_CROSS, 10, 2, cv2.LINE_AA)
+            hud = f"cam{self.camera_id} seq={seq} ball={'yes' if det.ball else 'no'} spot={'yes' if det.spot else 'no'} cal={self.calibrated}"
+            cv2.putText(overlay_img, hud, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
+            cv2.imwrite(str(self.save_images_dir / f"cam{self.camera_id}_{seq:06d}_detected.png"), overlay_img)
 
         self._push_monitor_image(seq, frame.t_exposure_ns, frame.image, det)
 
@@ -398,6 +436,9 @@ class CameraNode:
                 gc.enable()
 
     def close(self) -> None:
+        if self._dump_obs_fh is not None:
+            self._dump_obs_fh.close()
+            self._dump_obs_fh = None
         if self._pose_worker is not None:
             self._pose_worker.close()
         if hasattr(self.frame_source, "close"):
@@ -445,7 +486,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--moved-after", type=int, default=None, help="Inject >2 px camera shift after N frames in --sim mode")
     parser.add_argument("--trace-pin", type=int, default=None, help="Override GPIO BCM pin for TracePin")
     parser.add_argument("--inline-pose", action="store_true", help="Run PoseChecker inline instead of separate core-2 worker")
-    parser.add_argument("--save-images", action="store_true", help="Save captured/simulated frames as PNG under <log-dir>/frames")
+    parser.add_argument("--save-images", action="store_true", help="Save raw and annotated *_detected.png frames under <log-dir>/frames")
+    parser.add_argument("--dump-obs", action="store_true", help="Write emitted Observation JSON lines to <log-dir>/camera<id>_observations.jsonl")
+    parser.add_argument("--verbose", action="store_true", help="Print per-frame ball/spot detections to stdout")
     parser.add_argument("--log-dir", type=Path, default=Path("logs"))
     args = parser.parse_args(argv)
 
@@ -495,6 +538,7 @@ def main(argv: list[str] | None = None) -> int:
     monitor = MonitorLink(cfg, f"camera{cam_id}", clock)
 
     save_dir = (args.log_dir / "frames") if (args.save_images or cfg.get("store_images", False)) else None
+    dump_obs = (args.log_dir / f"camera{cam_id}_observations.jsonl") if (args.dump_obs or args.save_images) else None
     node = CameraNode(
         cfg,
         setup,
@@ -508,6 +552,8 @@ def main(argv: list[str] | None = None) -> int:
         use_pose_worker=use_worker,
         calibration_out_path=args.log_dir / f"camera{cam_id}_calibration.json",
         save_images_dir=save_dir,
+        verbose=args.verbose,
+        dump_obs_path=dump_obs,
     )
     try:
         if args.sim and args.moved_after is not None:
@@ -519,6 +565,12 @@ def main(argv: list[str] | None = None) -> int:
                 node.step_once()
         else:
             node.run(max_frames=args.frames)
+        if args.sim or args.verbose:
+            cal_err = f"{node.calibration.reprojection_error_px:.3f}px" if node.calibration else "none"
+            print(
+                f"[cam{cam_id} summary] calibrated={node.calibrated} cal_err={cal_err} "
+                f"frames={node.observations_sent} balls={node.balls_detected} spots={node.spots_detected}"
+            )
     finally:
         if not args.sim and hasattr(clock, "stop_ptp_poller"):
             clock.stop_ptp_poller()
