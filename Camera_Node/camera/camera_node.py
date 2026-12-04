@@ -46,6 +46,7 @@ class CameraNode:
         camera_id: int | None = None,
         use_pose_worker: bool = False,
         calibration_out_path: Path | None = None,
+        save_images_dir: Path | None = None,
     ) -> None:
         self.config = config
         self.setup = setup
@@ -57,6 +58,9 @@ class CameraNode:
         self.session_id: str = secrets.token_hex(16)  # 32-char hex string
         self.monitor.set_session_id(self.session_id)
         self.calibration_out_path = calibration_out_path
+        self.save_images_dir = save_images_dir
+        if self.save_images_dir is not None:
+            self.save_images_dir.mkdir(parents=True, exist_ok=True)
 
         self.frame_source = frame_source or FrameSource(setup.camera_profile, clock)
         self.detector = Detector(setup.camera_profile)
@@ -328,6 +332,10 @@ class CameraNode:
         elif self.calibrated and (now_mono - self._last_pose_check_mono >= self._pose_period_ns):
             self.run_pose_check(frame.image)
 
+        if self.save_images_dir is not None:
+            out_png = self.save_images_dir / f"cam{self.camera_id}_{seq:06d}.png"
+            cv2.imwrite(str(out_png), cv2.cvtColor(frame.image, cv2.COLOR_RGB2BGR))
+
         self._push_monitor_image(seq, frame.t_exposure_ns, frame.image, det)
 
         self._recent_frame_monos.append(now_mono)
@@ -437,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--moved-after", type=int, default=None, help="Inject >2 px camera shift after N frames in --sim mode")
     parser.add_argument("--trace-pin", type=int, default=None, help="Override GPIO BCM pin for TracePin")
     parser.add_argument("--inline-pose", action="store_true", help="Run PoseChecker inline instead of separate core-2 worker")
+    parser.add_argument("--save-images", action="store_true", help="Save captured/simulated frames as PNG under <log-dir>/frames")
     parser.add_argument("--log-dir", type=Path, default=Path("logs"))
     args = parser.parse_args(argv)
 
@@ -485,6 +494,7 @@ def main(argv: list[str] | None = None) -> int:
     log = EventLog(args.log_dir / f"camera{cam_id}.jsonl", clock)
     monitor = MonitorLink(cfg, f"camera{cam_id}", clock)
 
+    save_dir = (args.log_dir / "frames") if (args.save_images or cfg.get("store_images", False)) else None
     node = CameraNode(
         cfg,
         setup,
@@ -497,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
         camera_id=cam_id,
         use_pose_worker=use_worker,
         calibration_out_path=args.log_dir / f"camera{cam_id}_calibration.json",
+        save_images_dir=save_dir,
     )
     try:
         if args.sim and args.moved_after is not None:

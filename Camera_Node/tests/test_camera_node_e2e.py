@@ -190,11 +190,14 @@ class CameraNodeE2ETests(unittest.TestCase):
                 "--frames",
                 "12",
                 "--inline-pose",
+                "--save-images",
                 "--log-dir",
                 tmp,
             ])
             self.assertEqual(rc, 0)
             self.assertTrue((Path(tmp) / "camera0.jsonl").exists())
+            saved_pngs = list((Path(tmp) / "frames").glob("cam0_*.png"))
+            self.assertEqual(len(saved_pngs), 12)
 
             rc_moved = camera_main([
                 "--sim",

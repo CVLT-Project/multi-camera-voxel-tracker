@@ -103,6 +103,7 @@ Common `--sim` options:
 - `--no-ball` — inject missing-ball frames
 - `--moved-after <N>` — shift camera markers by `4 px` after frame `N` to test `camera_moved` detection
 - `--inline-pose` — run `PoseChecker` inline instead of spawning a separate `PoseCheckWorker` process
+- `--save-images` — save rendered/captured `640 × 480` frames as PNG under `<log-dir>/frames/`
 - `--log-dir <dir>` — directory for `startup.jsonl`, `camera<id>.jsonl`, and `camera<id>_calibration.json`
 
 ### C. Run `CameraNodeSim` (Network-Boundary UDP Simulator for Control Team)
