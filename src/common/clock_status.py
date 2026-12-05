@@ -127,6 +127,13 @@ class ClockStatus:
         """Local monotonic clock, never corrected — for local timeouts only."""
         return _mono()
 
+    def boottime(self) -> int:
+        """Local CLOCK_BOOTTIME — the clock of libcamera's SensorTimestamp (camera node, FrameSource).
+
+        Read next to now() to map a sensor timestamp to the shared clock; never used for timeouts.
+        """
+        return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+
     def sync(self) -> SyncState:
         """Read the last published status; never blocks (a torn read is retried, then reported unsynced)."""
         shm = self._shm

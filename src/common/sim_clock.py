@@ -1,4 +1,4 @@
-"""Hardware simulator for ClockStatus (SimClock) — same interface: now(), mono(), sync()."""
+"""Hardware simulator for ClockStatus (SimClock) — same interface: now(), mono(), boottime(), sync()."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ class SimClock:
         t0: Ns = 0,
         sync_limit_ns: int = 500_000,
         status_max_age_ns: int = 100_000_000,
+        boot_offset_ns: int = 0,
     ) -> None:
         self._shared_ns: Ns = int(t0)
         self._mono_ns: MonoNs = 0
@@ -22,12 +23,17 @@ class SimClock:
         self._synced = True
         self._offset_ns = 0
         self._status_age_ns = 0
+        self._boot_offset_ns = int(boot_offset_ns)      # CLOCK_BOOTTIME − monotonic (time suspended)
 
     def now(self) -> Ns:
         return self._shared_ns
 
     def mono(self) -> MonoNs:
         return self._mono_ns
+
+    def boottime(self) -> int:
+        """Advances with the monotonic clock, at a fixed offset; never stepped."""
+        return self._mono_ns + self._boot_offset_ns
 
     def advance(self, dt_ns: int) -> None:
         if dt_ns < 0:

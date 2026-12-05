@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 2
+revision: 3
 created: 2026-12-05T10:03
-updated: 2026-12-05T10:30
-input: VLT/20-concept.v2.md@1 (version 0.2), CONTEXT.md, decisions/, test_tooling.md@4, deployment.md@1
+updated: 2026-12-05T15:55
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), CONTEXT.md, decisions/, test_tooling.md@5, deployment.md@2
 feature: VLT
 git: yes
 ---
@@ -15,6 +15,8 @@ git: yes
 _Sections 13–16 of the MANIFEST document structure plus the slice log. Written before the first line of product code (Section 13), updated after every slice (slice log), closed by the gap analysis (Section 14)._
 
 _Scope of this revision: the control team's share of S1. That is the shared package `src/common/` (§11.8: every `common/` module except `camera_model`, `galvo_model` and `trace_pin`), plus `common/geometry.py`, its unit and contract tests and the project file `src/pyproject.toml`. The rest of S1 (ControlNode, Replay, integration with `CameraNodeSim` and `GalvoNodeSim`) follows in later blocks of this file. The camera team's standalone copies under `Camera_Node/common/` (branch `vlt/camera-synthesis`, PR #27) were reviewed on 2026-12-05 and serve as a reference only. Modules that match the concept are taken over (`messages`, `sequence`, `sim_clock`). The rest are rebuilt against §11, see the review findings below._
+
+_Scope of revision 3: the camera team's code (S1 camera part, S2 and S4 on `SimFrameSource`, branch `vlt/camera-synthesis`) moved into `src/` on this shared package, and two interface additions to `common/` approved by the control team (`ClockStatus.boottime()`, `RtLoop.run_paced()`). See *Camera code on the shared package* in §13 and the slice block *S1/S2/S4 camera part* below._
 
 ## 13. Test Concept & TDD Contract
 
@@ -140,6 +142,31 @@ Only the requirements this block touches. The full matrix grows with each block.
 
 → project-wide register `../test_tooling.md` (read before writing any tool; register in the same commit). This block adds: the unittest runner command and the fake `pmc` script.
 
+### Camera code on the shared package (revision 3)
+
+Tests live in `src/tests/camera/`; they need `numpy` and `opencv-python` (extra `camera` of `src/pyproject.toml`). Shared fixtures: `src/tests/camera/helpers.py` (installation files of `src/config/`, the control node's two camera ports as loopback `StateLink`s sharing one `SequenceTracker`, and a recording stand-in with the `MonitorLink` interface).
+
+| Module | Test | Input → expected | Requirement |
+| --- | --- | --- | --- |
+| `common/clock_status.py` | `test_clocks` (extended) | `boottime()` monotonic and ≥ `mono()` | F-VLT-43 (timestamp mapping), ADR-VLT-020 |
+| `common/sim_clock.py` | `test_boottime_follows_mono` | `boottime()` = mono + fixed offset; `step_shared` never moves it | NF-VLT-22 |
+| `common/rt_loop.py` | `RtLoopPacedTest` (5 tests) | one step per input, `None` skipped, `StopIteration` ends; execution time excludes the wait; step > period → overrun; second mark after the first step of each second (≤ one input period late); GC off inside | NF-VLT-33, NF-VLT-29 |
+| camera sender contract | `test_camera_contracts.py` | Observation (with and without ball/spot) and CameraCalibration round-trip through the shared codec ≤ 1400 B; Scenario calibrations carry `SetupIdentity.calibration_id` | F-VLT-23, F-VLT-24 |
+| `common/camera_model.py` | `test_camera_model.py` | project → ray round trip with distortion; sphere hit | F-VLT-3, F-VLT-6, F-VLT-12 |
+| `camera/detector.py` | `test_detector.py` | rendered frames: ball/spot/faults, static marker mask, rolling-shutter rectification | F-VLT-1, F-VLT-2, F-VLT-43, NF-VLT-17 |
+| `camera/calibrator.py`, `pose_checker.py` | `test_calibrator_and_pose.py` | 3 cameras ≤ 0.5 px; too few markers / one plane / timeout; > 2 px shift; worker process | F-VLT-12 |
+| `tools/generate_markers.py` | `test_generate_markers.py` | PDF/PNG sheets detect upright, labels match planes | F-VLT-12 (S4 markers) |
+
+| Scenario | Path | Expected | Requirements |
+| --- | --- | --- | --- |
+| CameraNode loop | `SimFrameSource` + `SimClock` → `CameraNode` → observation port and calibration port | CameraCalibration only on the calibration port, Observations only on the observation port (D-1); sync flag; missing timestamp dropped; `camera_moved` ≤ 1 s; images ≤ 320 × 240 and ≤ 40 kB; one mirror per sent message | F-VLT-1, F-VLT-2, F-VLT-12, F-VLT-20, F-VLT-23, F-VLT-43, NF-VLT-8 |
+| Restart | two CameraNode instances, one control receiver | new session adopted; the new session's calibration accepted after its Observation (D-2) | F-VLT-17, F-VLT-23, F-VLT-44 |
+| `--sim` CLI | `camera.camera_node.main` | runs; stored calibration passes `SetupIdentity.load_camera_calibration` | F-VLT-24, F-VLT-12 |
+| Paced run | `CameraNode.run()` on `RtLoop.run_paced` | 20 frames → 20 steps, 20 Observations | NF-VLT-33 |
+| Real MonitorLink | CameraNode → `MonitorLink` → loopback "laptop" socket | MonitorMessages `status`, `image` with node `camera0` and the node session; mirrored Observation | F-VLT-34, F-VLT-38, NF-VLT-11 |
+| CameraNodeSim | `Scenario` → `CameraNodeSim` → both ports | duplicates/corrupt rejected; no type mix-up; calibration accepted | NF-VLT-31, F-VLT-23 |
+| Setup invalid, reference data, CN-T7 | `main` with a broken marker map; export/validate/replay; offset fit | `setup_invalid` logged, exit 2; 18 records; 2 ms bias detected | F-VLT-24, NF-VLT-21, F-VLT-43 |
+
 ## Slice log
 
 <!-- One block per slice, in order. Written after the slice, never before. -->
@@ -167,6 +194,24 @@ Only the requirements this block touches. The full matrix grows with each block.
 - **Scripts / tools added:** unittest runner command and `src/tests/common/data/fake_pmc.py` → `test_tooling.md` rev 5.
 - **Commit:** see git log, `build(VLT): S1 part 1 shared package — synthesized from 20-concept.v2.md@1`
 - **Minutes:** ≈ 25 (10:03–10:30), within the 45-min slice budget.
+
+### S1/S2/S4 camera part — camera code on the shared package
+
+- **Traces to:** F-VLT-1, F-VLT-2, F-VLT-12, F-VLT-17, F-VLT-20, F-VLT-23, F-VLT-24, F-VLT-43, F-VLT-44, NF-VLT-17, NF-VLT-21, NF-VLT-22, NF-VLT-29, NF-VLT-31, NF-VLT-33 (camera parts; hardware checks stay with S2/S4 on the Pi)
+- **Decisions by the user (2026-12-05):** port the camera team's code (`vlt/camera-synthesis`, built and tested there against its own copies of `common/`) onto this shared package; the control team approved two additions to `common/`: `ClockStatus.boottime()` and a frame-paced `RtLoop`.
+- **Red:** `RtLoopPacedTest` (5), `test_boottime_follows_mono`, `test_clocks` extension; camera tests rewritten against the shared interfaces (two control ports, `Config` without defaults, `MonitorLink(…, session_id)`, `EventLog(…, max_mb)`). One test expectation was wrong and was corrected, not the code (paced second-mark count; image period vs. test length).
+- **Green:** `common/clock_status.py` + `common/sim_clock.py` (`boottime()`), `common/rt_loop.py` (`run_paced`, shared `_record`). Moved from `Camera_Node/`: `camera/*`, `common/camera_model.py`, `common/trace_pin.py` (interim copy, owner laser team), `sim/scenario.py`, `sim/camera_node_sim.py`, `sim/reference_dataset.py`, `tools/*`, `config/*` (to `src/config/`), `deploy/*` (to the repository root). New `camera/marker_map.py` (`MarkerMap` from the camera team's former `setup_identity`). `camera/camera_node.py`: Observation → peer `observation`, CameraCalibration → peer `calibration` (D-1); session created by `main` and given to `MonitorLink` and `CameraNode`; diagnostics left to `MonitorLink`; loop on `RtLoop.run_paced`. `calibrator.py`/`scenario.py`: `calibration_id` = `SetupIdentity.calibration_id` (was a camera-own hash including `session_id`). `Camera_Node/common/` copies deleted.
+- **Refactor:** `RtLoop` stats update shared by `run` and `run_paced`; camera-side event ring and diagnostics removed (duplicated `MonitorLink`).
+- **Tests:** 104 passed / 104 total — `python3 -m unittest discover -s src -t src -p "test_*.py"` (WSL Ubuntu, Python 3.12, numpy + opencv-python-headless 5.1.0 in a throw-away venv; ≈ 3 s). `src/tests/common` alone: 81, standard library only.
+- **Interface additions / drift to write into the concept** (document first, code follows; the control team approved items 1–2 on 2026-12-05):
+  1. §11 ClockStatus and SimClock: `boottime() -> int` (local `CLOCK_BOOTTIME`, the clock of libcamera's `SensorTimestamp`; FrameSource maps it to the shared clock).
+  2. §11 RtLoop: `run_paced(wait, step, max_steps=None)`: frame-paced form for the camera node; no lateness; overrun = step > period; TracePin second mark after the first step of each full second, up to one frame late (the camera loop cannot wait for the second).
+  3. §11 CameraNode signature: adds `profile`, `marker_map` and `session_id` (the MonitorLink envelope needs the session at construction) and the camera module `camera/marker_map.py` (MarkerMap), which §11 does not list; §11 SetupIdentity only hashes the marker map.
+  4. **OQ-19** stays open: calibration timeout (10 s), maximum reprojection error (0.5 px) and announce period (500 ms) are module constants in `camera/camera_node.py` with the concept values until `Config` has camera keys.
+- **Open, not changed here:** OQ-18 (moved-camera revocation; the node still sends the old `calibration_id`, and `"0" * 64` before the first calibration); replay of recorded frames does not advance `SimClock` (review 2026-12-05, can hang when calibration fails on recorded frames); `common/trace_pin.py` is a copy until the laser team delivers.
+- **Scripts / tools:** `test_tooling.md` rev 6 (runner row covers the camera tests; `--sim` runner, reference/CN-T7 tools, marker generator registered with `src/` paths); `deployment.md` rev 3 (Pi setup script at `deploy/setup_pi.sh`, installs `src/`).
+- **Commit:** see git log, `build(VLT): S1/S2/S4 camera part on the shared package — synthesized from 20-concept.v3.md@1`
+- **Minutes:** ≈ 60.
 
 ## 14. Synthesis Gap Analysis
 

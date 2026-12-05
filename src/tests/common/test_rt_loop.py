@@ -104,5 +104,61 @@ class RtLoopTest(unittest.TestCase):
         self.assertLess(rt.stats.late_hwm_ns, 10 * MS)
 
 
+class RtLoopPacedTest(unittest.TestCase):
+    """run_paced: frame-paced form for the camera node (input sets the pace)."""
+
+    def frames(self, clock: SimClock, n: int, period: int = 10 * MS):
+        items = iter(range(n))
+
+        def wait():
+            clock.advance(period)                                       # time spent waiting for the frame
+            try:
+                return next(items)
+            except StopIteration:
+                raise StopIteration from None
+        return wait
+
+    def test_steps_once_per_input_and_ends(self) -> None:
+        clock = SimClock(t0=0)
+        seen = []
+        rt = RtLoop(clock, 10 * MS, 0, 0, None)
+        rt.run_paced(self.frames(clock, 5), lambda i, item: seen.append((i, item)))
+        self.assertEqual(seen, [(k, k) for k in range(5)])             # StopIteration ends the loop
+        self.assertEqual(rt.stats.slots, 5)
+
+    def test_none_is_skipped_and_max_steps(self) -> None:
+        clock = SimClock(t0=0)
+        items = iter([None, "a", None, "b", "c"])
+        seen = []
+        RtLoop(clock, 10 * MS, 0, 0, None).run_paced(lambda: next(items), lambda i, x: seen.append(x), max_steps=2)
+        self.assertEqual(seen, ["a", "b"])
+
+    def test_exec_time_excludes_wait_and_overruns(self) -> None:
+        clock = SimClock(t0=0)
+        durations = iter([1 * MS, 4 * MS, 12 * MS])
+        rt = RtLoop(clock, 10 * MS, 0, 0, None)
+        rt.run_paced(self.frames(clock, 3, period=20 * MS), lambda i, x: clock.advance(next(durations)))
+        self.assertEqual(rt.stats.wcet_hwm_ns, 12 * MS)                 # 20 ms waits not counted
+        self.assertEqual(rt.stats.overruns, 1)                          # 12 ms > 10 ms period
+        self.assertEqual(rt.stats.late_hwm_ns, 0)
+        self.assertEqual(rt.stats.exec_hist[10], 1)
+
+    def test_second_mark_after_first_step_of_each_second(self) -> None:
+        clock = SimClock(t0=500 * MS)
+        pin = FakeTracePin(clock)
+        RtLoop(clock, 10 * MS, 0, 0, None, trace_pin=pin).run_paced(
+            self.frames(clock, 250, period=12 * MS), lambda i, x: None)  # 0.5 s + 3.0 s of frames
+        self.assertEqual(len(pin.marks), 3)
+        for k, t in enumerate(pin.marks, start=1):
+            self.assertTrue(k * 1_000_000_000 <= t < k * 1_000_000_000 + 12 * MS)
+
+    def test_gc_disabled_in_paced_loop(self) -> None:
+        clock = SimClock(t0=0)
+        states = []
+        RtLoop(clock, 10 * MS, 0, 0, None).run_paced(self.frames(clock, 2), lambda i, x: states.append(gc.isenabled()))
+        self.assertEqual(states, [False, False])
+        self.assertTrue(gc.isenabled())
+
+
 if __name__ == "__main__":
     unittest.main()

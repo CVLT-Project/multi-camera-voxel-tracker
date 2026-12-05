@@ -16,6 +16,13 @@ class SimClockTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.advance(-1)
 
+    def test_boottime_follows_mono(self) -> None:
+        c = SimClock(t0=5_000, boot_offset_ns=7_000)
+        self.assertEqual(c.boottime(), 7_000)
+        c.advance(1_000)
+        c.step_shared(300)                        # a shared-clock step never moves boot time
+        self.assertEqual(c.boottime(), 8_000)
+
     def test_sync_rule(self) -> None:
         c = SimClock()
         self.assertTrue(c.sync().synced)

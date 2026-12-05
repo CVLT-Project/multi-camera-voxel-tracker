@@ -60,6 +60,9 @@ class SyncRuleTest(unittest.TestCase):
         self.assertLess(abs(self.clock.now() - time.time_ns()), 50_000_000)
         a = self.clock.mono()
         self.assertGreaterEqual(self.clock.mono(), a)
+        b = self.clock.boottime()                 # CLOCK_BOOTTIME: monotonic, ≥ CLOCK_MONOTONIC_RAW
+        self.assertGreaterEqual(self.clock.boottime(), b)
+        self.assertGreaterEqual(b, a)
 
 
 class PollerProcessTest(unittest.TestCase):

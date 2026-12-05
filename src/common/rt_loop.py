@@ -7,6 +7,10 @@ as high-water marks and histograms. An overrun is counted, never queued: the nex
 next grid point. With a TracePin, the loop gives the 1 ms mark at every full shared-clock
 second, at that second (D-10); failures to get RT priority or the core are reported in the
 stats, not raised (they are checked on the target in S8).
+
+`run_paced` is the frame-paced form for the camera node: the input (a camera frame) sets the
+pace instead of the grid, so there is no lateness; an overrun is a step longer than the
+expected input period.
 """
 
 from __future__ import annotations
@@ -15,12 +19,13 @@ import gc
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, TypeVar
 
 from common.types import Ns
 
 HIST_BINS = 100                  # bin width = period / 100; the last bin counts ≥ one period
 SECOND_NS = 1_000_000_000
+T = TypeVar("T")
 
 
 @dataclass
@@ -68,6 +73,14 @@ class RtLoop:
     def _bin(self, ns: int) -> int:
         return min(HIST_BINS, ns * HIST_BINS // self._period)
 
+    def _record(self, exec_ns: int, late_ns: int) -> None:
+        s = self.stats
+        s.slots += 1
+        s.wcet_hwm_ns = max(s.wcet_hwm_ns, exec_ns)
+        s.late_hwm_ns = max(s.late_hwm_ns, late_ns)
+        s.exec_hist[self._bin(exec_ns)] += 1
+        s.late_hist[self._bin(late_ns)] += 1
+
     def run(self, step: Callable[[int, Ns], None], max_slots: int | None = None) -> None:
         """Call step(slot_index, t_slot) once per slot; forever unless max_slots is given (tests)."""
         self._configure()
@@ -86,19 +99,47 @@ class RtLoop:
                 late = max(0, self._clock.now() - t_slot)
                 m0 = self._clock.mono()
                 step(slot, t_slot)
-                exec_ns = self._clock.mono() - m0
+                self._record(self._clock.mono() - m0, late)
                 s = self.stats
-                s.slots += 1
-                s.wcet_hwm_ns = max(s.wcet_hwm_ns, exec_ns)
-                s.late_hwm_ns = max(s.late_hwm_ns, late)
-                s.exec_hist[self._bin(exec_ns)] += 1
-                s.late_hist[self._bin(late)] += 1
                 next_slot = max(slot + 1, (self._clock.now() - self._phase) // self._period + 1)
                 if next_slot > slot + 1:
                     s.overruns += 1
                 if self._clock.now() < self._phase + next_slot * self._period:
                     gc.collect(0)
                 slot = next_slot
+        finally:
+            if gc_was_enabled:
+                gc.enable()
+
+    def run_paced(self, wait: Callable[[], T | None], step: Callable[[int, T], None],
+                  max_steps: int | None = None) -> None:
+        """Frame-paced loop: wait() blocks for the next input and returns it (None = nothing yet,
+        StopIteration = input ended); step(index, item) runs at once. Execution time covers step
+        only, not the wait; a step longer than period_ns counts as an overrun. With a TracePin the
+        1 ms mark is given after the first step of each full shared-clock second, so up to one
+        input period late (the loop cannot wait for the second without delaying a frame)."""
+        self._configure()
+        gc_was_enabled = gc.isenabled()
+        gc.disable()
+        second = self._clock.now() // SECOND_NS
+        try:
+            while max_steps is None or self.stats.slots < max_steps:
+                try:
+                    item = wait()
+                except StopIteration:
+                    return
+                if item is None:
+                    continue
+                m0 = self._clock.mono()
+                step(self.stats.slots, item)
+                exec_ns = self._clock.mono() - m0
+                self._record(exec_ns, 0)
+                if exec_ns > self._period:
+                    self.stats.overruns += 1
+                if self._trace_pin is not None and self._clock.now() // SECOND_NS > second:
+                    second = self._clock.now() // SECOND_NS
+                    self._trace_pin.second_mark()
+                gc.collect(0)
         finally:
             if gc_was_enabled:
                 gc.enable()
