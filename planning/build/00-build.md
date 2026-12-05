@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 47
+revision: 48
 created: 2026-11-02T15:27
-updated: 2026-12-05T10:30
+updated: 2026-12-05T11:30
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -29,14 +29,14 @@ register: —
 
 | Code | Title | Path | Field of application | Concept version | Status |
 | --- | --- | --- | --- | --- | --- |
-| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.1 | in_progress |
+| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.3 | in_progress |
 
 ## Feature VLT — Voxel Camera with Laser Tracking
 
 | Stage | Skill | File | Status | Current revision | Started | Finished | Minutes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
-| 2 | concept | VLT/20-concept.v2.md (v1: VLT/20-concept.md@35) | done | 1 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
+| 2 | concept | VLT/20-concept.v3.md (v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 1 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
 | 3 | synthesis | VLT/30-synthesis.md | in_progress | 2 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
@@ -112,11 +112,13 @@ register: —
 | 2026-12-05 10:05 | VLT | synthesis | next | control team starts synthesis on branch `vlt/control-common`: test concept (§13) for the shared package `src/common/` written (synthesis rev 1). The camera team's standalone `Camera_Node/common/` (PR #27) was reviewed against §11: `messages`, `sequence`, `sim_clock` are taken over; `udp_link`, `clock_status`, `config`, `setup_identity`, `event_log`, `monitor_link`, `node_health`, `rt_loop` are rebuilt; `geometry` is new. Design choices D-1 … D-12 stated in §13. The camera team's `30-synthesis.md` on its unmerged branch will need merging with this one. |
 | 2026-12-05 10:15 | VLT | synthesis | user decisions | the control team tells the camera team about D-1 (one port per message type) and the review findings itself; schema update (A-4) as a concept revision alongside the code, before the S1 merge; commit when the shared package is green |
 | 2026-12-05 10:30 | VLT | synthesis | slice done | S1 part 1, shared package `src/common/`: 75/75 tests green (Python 3.11 and 3.14); design choices D-1 … D-16; eight concept changes requested (synthesis slice log), to go into the concept revision before the S1 merge |
+| 2026-12-05 11:00 | VLT | concept | redo | concept v3 (version 0.3, rev 1) written from the synthesis findings of S1 part 1: one port per message type, CameraCalibration bound to the camera's session, retired sessions older, decode by `type`, schema files (A-4: calibration 4–50 markers, new Target and GalvoStatus schemas), stale node 2 s, 32-hex session IDs, config `addresses`/`ports`/setup-revision exclusions, `pose_check_max_error_px`, §11 interface additions; new OQ-19; port map `VLT/port-map.md` |
+| 2026-12-05 11:30 | VLT | concept | accepted | v3 accepted by the sponsor (chat); status done, current concept version 0.3. Port and message items stay *proposed — review of all three teams pending* before the S1 merge (§11.8) |
 
 ## Open items for the Director
 
 - Concept done 2026-11-19 (rev 35). Next: synthesis, starting with S1 (walking skeleton, hardware-free), S7 right after.
-- Concept revision needed before the S1 merge (user decision 2026-12-05): the eight changes requested in the synthesis slice log *S1, part 1* (D-1/D-2/D-13/D-14 message handling, A-4 schemas, stale-node 1 s vs 2 s, monitor session IDs, config keys). Message items need the review of all three teams.
+- ~~Concept revision needed before the S1 merge~~ — done: `VLT/20-concept.v3.md` accepted 2026-12-05. Still open before the S1 merge: the review of the v3 port and message items by the camera and laser teams (§11.8); OQ-19 (camera team's configuration keys) before S2.
 - Tracked open items from Gate 2: A-5 / R-1 (camera mode: field of view vs. ≥ 80 fps, bench check in S2 — S2 accepted only with it) and A-6 / R-2 (Python timing, bench checks in S2 and S3). A failure leads to a change request (NF-VLT-18, layout or compiled kernel).
 - Review of the MonitorMessage kinds and payloads (concept rev 34, §11.1) by all three teams — proposed, needed before S7 builds the monitor against them.
 - Name the owner of `deploy/` (node image and setup scripts; NF-VLT-13, NF-VLT-28) before S8.

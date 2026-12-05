@@ -1,7 +1,7 @@
 # Port Map (`VLT`)
 
 **Applies to:** all nodes (`camera0`, `camera1`, `camera2`, `control`, `galvo`) and the monitoring laptop. Owners: camera team, control team, laser team.
-**Status:** 2026-12-05, written by the control team. It is taken from [20-concept.v2.md](20-concept.v2.md) (§10, §11 *Inter-module interfaces*, §11.1 *MonitorMessage kinds*, §11 MonitorLink) and from the synthesis decisions D-1, D-7, D-13 and D-16 in [30-synthesis.md](30-synthesis.md). D-1 and D-16 still have to be written into the concept revision that comes before the S1 merge, and they need the review of all three teams. Rows marked **proposal** are not settled anywhere yet.
+**Status:** 2026-12-05, written by the control team. It follows [20-concept.v3.md](20-concept.v3.md): §10 (`addresses`, `ports`, `monitor_host`), §11 StateLink and *Inter-module interfaces*, §11.1 *Ports* and *MonitorMessage kinds*, §11 MonitorLink. The port and message items are marked there as *proposed — review of all three teams pending* (§11.8). Rows marked **proposal** below (monitor and dashboard port) are proposals in the concept too.
 **Implemented in:** `src/common/config.py` (`ports`, `addresses`, `monitor_host`), `src/common/udp_link.py` (`StateLink`), `src/common/monitor_link.py` (`MonitorLink`).
 
 ---
@@ -91,5 +91,5 @@ The IP addresses are placeholders. The real ones are fixed in the deployment (NF
 ## 7. Open points
 
 - **Monitor UDP port and dashboard HTTP port.** The concept gives no default for either. `monitor_host` is required as `host:port` (§10, D-7), and `bind_http` is a MonitorServer argument. 5040 and 8080 are proposals, to be settled in S7.
-- **D-1 and D-16 in the concept.** Both enter the concept revision before the S1 merge. Until then this document and `src/common/config.py` are the reference.
+- **Team review.** The ports and the one-port-per-type rule are in concept v3 as *proposed*; the camera and laser teams review them before the S1 merge. If the concept and this document disagree, the concept wins.
 - **Firewall.** NF-VLT-28 puts the nodes on an isolated switch. If a node firewall is used anyway, it must allow exactly the inbound ports in §4.

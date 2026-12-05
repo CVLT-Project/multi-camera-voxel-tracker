@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VLT GalvoStatus v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "type",
+    "schema_version",
+    "session_id",
+    "setup_revision",
+    "seq",
+    "applied_target_seq",
+    "t_applied_ns",
+    "laser_on",
+    "laser_off_reason",
+    "kill_switch_pressed",
+    "t_laser_change_ns",
+    "synced",
+    "clock_offset_ns"
+  ],
+  "properties": {
+    "type": {
+      "const": "GalvoStatus"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "session_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "setup_revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "applied_target_seq": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "t_applied_ns": {
+      "$ref": "#/$defs/time"
+    },
+    "laser_on": {
+      "type": "boolean"
+    },
+    "laser_off_reason": {
+      "enum": [
+        "startup",
+        "not_armed",
+        "timeout",
+        "non_finite",
+        "clamped_invalid",
+        "link_error",
+        "kill_switch",
+        "safe",
+        null
+      ]
+    },
+    "kill_switch_pressed": {
+      "type": "boolean"
+    },
+    "t_laser_change_ns": {
+      "$ref": "#/$defs/time"
+    },
+    "synced": {
+      "type": "boolean"
+    },
+    "clock_offset_ns": {
+      "$ref": "#/$defs/time"
+    }
+  },
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]{0,18})$"
+    }
+  },
+  "description": "Galvo node -> control node, UDP to ports.galvo_status (default 5030), on each newly applied Target and at least every 50 ms (20-concept.v3.md §10, §11.1, F-VLT-25). applied_target_seq null before the first Target; laser_off_reason null while the laser is on. int64 times as decimal strings in the shared clock (ns). UTF-8 JSON <=1400 bytes."
+}
