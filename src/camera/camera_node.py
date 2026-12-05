@@ -143,7 +143,7 @@ class CameraNode:
             "details": {k: v for k, v in fields.items() if k != "reason"},
         })
 
-    def _install_marker_masks(self, cal: CameraCalibration) -> None:
+    def _install_marker_regions(self, cal: CameraCalibration, reference: np.ndarray) -> None:
         model = CameraModel(cal)
         polys: list[np.ndarray] = []
         margin_frac = self.marker_map.white_margin_mm / self.marker_map.coded_square_mm
@@ -158,7 +158,7 @@ class CameraNode:
             center = pts.mean(axis=0, keepdims=True)
             padded = center + (pts - center) * (1.0 + 2.2 * margin_frac)
             polys.append(np.round(padded).astype(np.int32))
-        self.detector.set_static_mask(polys)
+        self.detector.set_marker_regions(polys, reference)
 
     def start_and_calibrate(self) -> CameraCalibration | None:
         """Start FrameSource and execute automatic start-up calibration within timeout."""
@@ -166,11 +166,13 @@ class CameraNode:
         if self._pose_worker is not None:
             self._pose_worker.start()
         deadline = self.clock.mono() + self._cal_timeout_ns
+        last_image: list[np.ndarray] = []  # newest calibration frame = Detector reference (ADR-VLT-028)
 
         def _frame_iter():
             while self.clock.mono() <= deadline:
                 fr = self.frame_source.next_frame(timeout_ms=20)
                 if fr is not None:
+                    last_image[:] = [fr.image]
                     yield fr.image
 
         try:
@@ -186,7 +188,7 @@ class CameraNode:
         self.calibrated = True
         self.pose_ok = True
         self.last_pose_error_px = cal.reprojection_error_px
-        self._install_marker_masks(cal)
+        self._install_marker_regions(cal, last_image[0])
         if self.calibration_out_path is not None:
             self.setup.store(self.calibration_out_path, cal)
         self.announce_calibration()

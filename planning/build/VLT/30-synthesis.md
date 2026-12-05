@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 4
+revision: 5
 created: 2026-12-05T10:03
-updated: 2026-12-05T17:10
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), CONTEXT.md, decisions/, test_tooling.md@5, deployment.md@2
+updated: 2026-12-05T17:50
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), CONTEXT.md, decisions/, test_tooling.md@5, deployment.md@2
 feature: VLT
 git: yes
 ---
@@ -153,7 +153,7 @@ Tests live in `src/tests/camera/`; they need `numpy` and `opencv-python` (extra 
 | `common/rt_loop.py` | `RtLoopPacedTest` (5 tests) | one step per input, `None` skipped, `StopIteration` ends; execution time excludes the wait; step > period → overrun; second mark after the first step of each second (≤ one input period late); GC off inside | NF-VLT-33, NF-VLT-29 |
 | camera sender contract | `test_camera_contracts.py` | Observation (with and without ball/spot) and CameraCalibration round-trip through the shared codec ≤ 1400 B; Scenario calibrations carry `SetupIdentity.calibration_id` | F-VLT-23, F-VLT-24 |
 | `common/camera_model.py` | `test_camera_model.py` | project → ray round trip with distortion; sphere hit | F-VLT-3, F-VLT-6, F-VLT-12 |
-| `camera/detector.py` | `test_detector.py` | rendered frames: ball/spot/faults, static marker mask, rolling-shutter rectification | F-VLT-1, F-VLT-2, F-VLT-43, NF-VLT-17 |
+| `camera/detector.py` | `test_detector.py` | rendered frames: ball/spot/faults, marker regions without ball, ball in front of a marker (ADR-VLT-028), rolling-shutter rectification | F-VLT-1, F-VLT-2, F-VLT-43, NF-VLT-17 |
 | `camera/calibrator.py`, `pose_checker.py` | `test_calibrator_and_pose.py` | 3 cameras ≤ 0.5 px; too few markers / one plane / timeout; > 2 px shift; worker process | F-VLT-12 |
 | `common/config.py` (v4) | `test_config.py` (extended) | the three camera keys default to 10 s / 0.5 px / 500 ms; out of range or wrong type → `ConfigError`; timeout and announce period outside `setup_items`, reprojection limit inside | F-VLT-12, F-VLT-24 |
 | `tools/generate_markers.py` | `test_generate_markers.py` | PDF/PNG sheets detect upright, labels match planes | F-VLT-12 (S4 markers) |
@@ -227,6 +227,20 @@ Tests live in `src/tests/camera/`; they need `numpy` and `opencv-python` (extra 
 - **Open, not changed here:** A-9 (camera second mark, options a/b/c), OQ-18, replay hang on recorded frames.
 - **Commit:** see git log, `build(VLT): v4 sync — camera configuration keys — synthesized from 20-concept.v4.md@2`
 - **Minutes:** ≈ 20.
+
+### S2c — Detector: ball in front of markers (ADR-VLT-028)
+
+- **Traces to:** F-VLT-1, F-VLT-2, NF-VLT-17 (concept v5, `camera/detector.py` spec)
+- **Origin:** the camera team's slice S2c on the former `Camera_Node/` layout (`vlt/camera-synthesis`, commits ebd5a2a concept and 70cd0d6 code, never merged), left out of the move onto the shared package and ported here. The shared interfaces needed no change: `Detector` and `CameraNode` are camera-team modules; `MarkerMap` gives the marker outlines as before.
+- **Red:** `src/tests/camera/test_detector.py::test_ball_in_front_of_marker_keeps_full_disc` (new: camera 0, ball swinging past the middle-right marker, frames 30–99 found every frame, centre ≤ 3 px, radius spread < 2 px); `test_static_marker_mask_blocks_false_white_ball` → `test_marker_regions_block_false_white_ball` (new API, 3 frames without ball).
+- **Green:** `camera/detector.py` (`set_static_mask` → `set_marker_regions(polygons, reference)`: luma difference against a reference inside the marker regions, unknown pixels around a ball in the reference frame, reference update outside the found ball; profile keys `ball_diff_threshold` 12 and `background_update_alpha` 0.05 read from the `image` block with these defaults); `camera/camera_node.py` (`_install_marker_masks` → `_install_marker_regions`, newest calibration frame passed as reference).
+- **Refactor:** luma computation shared in `Detector._luma`.
+- **Tests:** 106 passed / 106 total — `python -m unittest discover -s src -t src -p "test_*.py"` (WSL Ubuntu, Python 3.12, numpy + opencv). `--sim`, 100 frames (`python -m camera.camera_node --sim --camera-id N --frames 100 --inline-pose` from `src/`): ball found on camera 0 / 1 / 2 in 98 / 100 / 92 frames; `origin/main` before: 17 / 100 / 94. The misses are the start-up transient of ADR-VLT-028 (Consequences); the same numbers as on the former layout.
+- **Requirements discovered:** none. Detector cost per frame rises (one difference and one masked update over the marker regions; 2.43 → 2.99 ms on the development PC, measured on the former layout); the Pi 3 detector WCET (A-6 / R-2, NF-VLT-18) is still to be measured on target and now includes this step.
+- **Open, not changed here:** OQ-18, A-9, replay hang on recorded frames.
+- **Scripts / tools:** none.
+- **Commit:** see git log, `build(VLT): S2c Detector ball in front of markers — synthesized from 20-concept.v5.md@2` (after `concept(VLT): rev 5`).
+- **Minutes:** ≈ 30.
 
 ## 14. Synthesis Gap Analysis
 

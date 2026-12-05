@@ -25,6 +25,17 @@ class DetectorTests(unittest.TestCase):
         self.profile = json.loads((cfg_dir / "camera_profile.json").read_text(encoding="utf-8"))
         self.marker_map = MarkerMap.load(cfg_dir / "marker_map_400mm.json")
 
+    def _marker_regions(self, model: CameraModel) -> list:
+        import numpy as np
+
+        margin_frac = self.marker_map.white_margin_mm / self.marker_map.coded_square_mm
+        polys = []
+        for mdef in self.marker_map.markers.values():
+            pts = model.project_many(np.asarray(mdef.corners_mm, dtype=np.float64))
+            center = pts.mean(axis=0, keepdims=True)
+            polys.append(np.round(center + (pts - center) * (1.0 + 2.2 * margin_frac)).astype(np.int32))
+        return polys
+
     def test_ball_spot_and_faults(self) -> None:
         clock = SimClock()
         scenario = Scenario.swing(release_mm=120.0, duration_s=2.0, seed=3, t0_ns=clock.now(), spot_offset_mm=(0.0, 0.0, 0.0))
@@ -64,9 +75,7 @@ class DetectorTests(unittest.TestCase):
         self.assertIsNone(res3.spot)
         self.assertIsNone(res3.t_spot_sample_ns)
 
-    def test_static_marker_mask_blocks_false_white_ball(self) -> None:
-        import numpy as np
-
+    def test_marker_regions_block_false_white_ball(self) -> None:
         clock = SimClock()
         scenario = Scenario.swing(duration_s=1.0, t0_ns=clock.now())
         sim = SimFrameSource(
@@ -81,19 +90,51 @@ class DetectorTests(unittest.TestCase):
         sim.start()
         det = Detector(self.profile)
         model = CameraModel(scenario.calibrations[0])
-        margin_frac = self.marker_map.white_margin_mm / self.marker_map.coded_square_mm
-        polys = []
-        for mdef in self.marker_map.markers.values():
-            pts = model.project_many(np.asarray(mdef.corners_mm, dtype=np.float64))
-            center = pts.mean(axis=0, keepdims=True)
-            polys.append(np.round(center + (pts - center) * (1.0 + 2.2 * margin_frac)).astype(np.int32))
-        det.set_static_mask(polys)
-
         fr = sim.next_frame()
         assert fr is not None
-        res = det.detect(fr, sim.row_time_ns)
-        self.assertIsNone(res.ball)
-        self.assertIsNone(res.spot)
+        det.set_marker_regions(self._marker_regions(model), fr.image)
+
+        for _ in range(3):
+            fr = sim.next_frame()
+            assert fr is not None
+            res = det.detect(fr, sim.row_time_ns)
+            self.assertIsNone(res.ball)
+            self.assertIsNone(res.spot)
+
+    def test_ball_in_front_of_marker_keeps_full_disc(self) -> None:
+        """ADR-VLT-028: the ball stays round while it swings in front of a marker's white margin."""
+        clock = SimClock()
+        # Camera 0 sees the ball swing from the middle-left marker past the middle-right one.
+        scenario = Scenario.swing(release_mm=130.0, duration_s=2.0, seed=1, t0_ns=clock.now())
+        sim = SimFrameSource(scenario, 0, self.profile, clock, marker_map=self.marker_map, render_markers=True)
+        sim.start()
+        det = Detector(self.profile)
+        model = CameraModel(scenario.calibrations[0])
+        # Reference taken after calibration, with the ball in view (as in CameraNode).
+        fr = sim.next_frame()
+        assert fr is not None
+        det.set_marker_regions(self._marker_regions(model), fr.image)
+
+        radii, xs = [], []
+        for i in range(100):
+            fr = sim.next_frame()
+            assert fr is not None
+            res = det.detect(fr, sim.row_time_ns)
+            if i < 30:
+                # Start-up: the ball stands inside the left marker region in the reference frame
+                # and is found only once it has moved out of it (ADR-VLT-028, consequences).
+                continue
+            self.assertIsNotNone(res.ball, f"ball lost in frame {i}")
+            assert res.ball is not None
+            b_true = model.project(scenario.ball(fr.t_exposure_ns))  # type: ignore[arg-type]
+            self.assertLess(abs(res.ball[0] - b_true[0]), 3.0, f"frame {i}")
+            self.assertLess(abs(res.ball[1] - b_true[1]), 3.0, f"frame {i}")
+            radii.append(res.ball[2])
+            xs.append(res.ball[0])
+        # The ball crossed the middle-right marker (u = 330 ... 410 px) with a constant radius.
+        self.assertLess(min(xs), 330.0)
+        self.assertGreater(max(xs), 405.0)
+        self.assertLess(max(radii) - min(radii), 2.0)
 
     def test_rolling_shutter_rectification_at_high_speed(self) -> None:
         clock = SimClock()

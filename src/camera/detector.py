@@ -31,20 +31,68 @@ class Detector:
         self.spot_red_excess_thresh = int(img_cfg.get("spot_red_excess_threshold", 55))
         self.spot_red_min = int(img_cfg.get("spot_red_min", 170))
         self.min_circularity = float(img_cfg.get("ball_min_circularity", 0.65))
-        self._marker_mask: np.ndarray | None = None
+        self.ball_diff_thresh = float(img_cfg.get("ball_diff_threshold", 12))
+        self.bg_alpha = float(img_cfg.get("background_update_alpha", 0.05))
+        # Marker regions (ADR-VLT-028): bool mask of the enlarged marker outlines, the luma
+        # reference of the static scene inside them, and which reference pixels are known
+        # (not covered by the ball in the reference frame).
+        self._regions: np.ndarray | None = None
+        self._reference: np.ndarray | None = None
+        self._known: np.ndarray | None = None
 
         self._prev_ball: tuple[Px, Px, Ns] | None = None
         self._prev_spot: tuple[Px, Px, Ns] | None = None
 
-    def set_static_mask(self, polygons: list[np.ndarray]) -> None:
-        """Optionally mask static white marker regions so they cannot mimic the ball."""
+    @staticmethod
+    def _luma(img: np.ndarray) -> np.ndarray:
+        # Integer luma approximation: (77*R + 150*G + 29*B) >> 8
+        return ((77 * img[:, :, 0].astype(np.uint16)
+                 + 150 * img[:, :, 1].astype(np.uint16)
+                 + 29 * img[:, :, 2].astype(np.uint16)) >> 8).astype(np.uint8)
+
+    def set_marker_regions(self, polygons: list[np.ndarray], reference: np.ndarray) -> None:
+        """Install marker regions and the RGB reference frame of the static scene (ADR-VLT-028).
+
+        Inside the regions a bright pixel counts as ball only where its luma differs from the
+        reference, so white marker margins cannot mimic the ball but a ball in front of them stays whole.
+        """
         if not polygons:
-            self._marker_mask = None
+            self._regions = self._reference = self._known = None
             return
-        mask = np.full((self.height, self.width), 255, dtype=np.uint8)
+        mask = np.zeros((self.height, self.width), dtype=np.uint8)
         for poly in polygons:
-            cv2.fillPoly(mask, [np.asarray(poly, dtype=np.int32)], 0)
-        self._marker_mask = mask
+            cv2.fillPoly(mask, [np.asarray(poly, dtype=np.int32)], 1)
+        self._regions = mask.astype(bool)
+        luma = self._luma(reference)
+        self._reference = luma.astype(np.float32)
+        # The ball may stand in the reference frame: find it with the regions fully excluded
+        # and leave a generous disc around it unknown until the ball has moved away.
+        self._known = np.zeros_like(self._regions)
+        ball = self._detect_ball(reference, luma, None)
+        self._known = self._regions.copy()
+        if ball is not None:
+            self._known &= ~self._disc(ball, 2.0 * ball[2] + 6)
+
+    def _disc(self, ball: tuple[float, float, float], radius: float) -> np.ndarray:
+        disc = np.zeros((self.height, self.width), dtype=np.uint8)
+        cv2.circle(disc, (int(round(ball[0])), int(round(ball[1]))), int(np.ceil(radius)), 1, -1)
+        return disc.astype(bool)
+
+    def _update_reference(self, luma: np.ndarray, ball: tuple[float, float, float] | None) -> None:
+        """Move the reference towards the frame inside the regions, outside the found ball.
+
+        Unknown pixels take the frame value directly and become known. Without a found ball
+        nothing is updated, so a ball the threshold missed is never learnt into the reference.
+        """
+        if self._regions is None or self._reference is None or self._known is None or ball is None:
+            return
+        upd = self._regions & ~self._disc(ball, ball[2] + 6)
+        cur = luma.astype(np.float32)
+        blend = upd & self._known
+        self._reference[blend] += self.bg_alpha * (cur[blend] - self._reference[blend])
+        learn = upd & ~self._known
+        self._reference[learn] = cur[learn]
+        self._known |= learn
 
     def _rectify(
         self,
@@ -95,14 +143,14 @@ class Detector:
                 best_uv = (cx, cy)
         return best_uv
 
-    def _detect_ball(self, img: np.ndarray, spot_uv: tuple[float, float] | None) -> tuple[float, float, float] | None:
-        # Luma approximation in integer arithmetic: (77*R + 150*G + 29*B) >> 8
-        luma = ((77 * img[:, :, 0].astype(np.uint16)
-                 + 150 * img[:, :, 1].astype(np.uint16)
-                 + 29 * img[:, :, 2].astype(np.uint16)) >> 8).astype(np.uint8)
-        ball_mask = (luma >= self.ball_luma_thresh).astype(np.uint8) * 255
-        if self._marker_mask is not None:
-            ball_mask &= self._marker_mask
+    def _detect_ball(
+        self, img: np.ndarray, luma: np.ndarray, spot_uv: tuple[float, float] | None
+    ) -> tuple[float, float, float] | None:
+        bright = luma >= self.ball_luma_thresh
+        if self._regions is not None and self._reference is not None and self._known is not None:
+            differs = np.abs(luma.astype(np.float32) - self._reference) >= self.ball_diff_thresh
+            bright &= ~self._regions | (self._known & differs)
+        ball_mask = bright.astype(np.uint8) * 255
 
         # If the red spot lies on the ball disc, keep those pixels inside the ball mask
         # so a saturated red spot does not punch a hole in the ball's white disc.
@@ -147,7 +195,9 @@ class Detector:
     def detect(self, frame: Frame, row_time: Callable[[Px], int]) -> Detection:
         img = frame.image
         raw_spot = self._detect_spot(img)
-        raw_ball = self._detect_ball(img, raw_spot)
+        luma = self._luma(img)
+        raw_ball = self._detect_ball(img, luma, raw_spot)
+        self._update_reference(luma, raw_ball)
 
         ball_out: tuple[Px, Px, Px] | None = None
         t_ball_sample: Ns | None = None

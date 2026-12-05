@@ -13,7 +13,7 @@ All camera-node logic, wire contracts, simulators, and offline verification tool
 
 - **Core camera modules (`src/camera/`):**
   - `FrameSource` (`picamera2` driver wrapper with `"BGR888"` -> RGB array fix, `CLOCK_BOOTTIME` -> `CLOCK_REALTIME` mapping via `ClockStatus.boottime()`, `≤ 5 s` AE/AWB lock, `row_time_ns()`).
-  - `Detector` (vectorized NumPy/OpenCV ball + red-excess spot detection, spot-on-ball handling, circularity rejection of non-ball blobs, static ArUco marker masking, inter-frame rolling-shutter rectification).
+  - `Detector` (vectorized NumPy/OpenCV ball + red-excess spot detection, spot-on-ball handling, circularity rejection of non-ball blobs, ball detection in front of ArUco markers by reference difference inside the marker regions (ADR-VLT-028), inter-frame rolling-shutter rectification).
   - `Calibrator` (startup `DICT_4X4_50` calibration `≤ 10 s`, `≥ 4` markers on `≥ 2` planes, `reprojection_error_px ≤ 0.5 px`, atomic disk persistence via `SetupIdentity.store()`).
   - `PoseChecker` + `PoseCheckWorker` (separate low-priority core-2 process, `> 2 px` median corner shift detection).
   - `CameraNode` (frame-paced loop on `RtLoop.run_paced`: `SCHED_FIFO`/core-3/GC-slack, WCET high-water mark; `Observation` every frame to the control node's observation port, `CameraCalibration` every `500 ms` to its calibration port (D-1); `MonitorMessage` `status` `≤ 20 Hz` / `image` `≤ 5 Hz` / `health` `1 Hz` / `event` + mirror stream through the shared `MonitorLink`, which also sends `diagnostics`; `TracePin` `10 µs` & `1 ms` pulses, `--sim`, `--save-images`, `--dump-obs`, and `--verbose` CLI flags).
