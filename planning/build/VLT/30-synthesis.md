@@ -1,0 +1,185 @@
+---
+stage: synthesis
+owner: build-synthesis
+status: in_progress
+revision: 2
+created: 2026-12-05T10:03
+updated: 2026-12-05T10:30
+input: VLT/20-concept.v2.md@1 (version 0.2), CONTEXT.md, decisions/, test_tooling.md@4, deployment.md@1
+feature: VLT
+git: yes
+---
+
+# VLT Synthesis — Test Concept, Slice Log, Gap Analysis
+
+_Sections 13–16 of the MANIFEST document structure plus the slice log. Written before the first line of product code (Section 13), updated after every slice (slice log), closed by the gap analysis (Section 14)._
+
+_Scope of this revision: the control team's share of S1. That is the shared package `src/common/` (§11.8: every `common/` module except `camera_model`, `galvo_model` and `trace_pin`), plus `common/geometry.py`, its unit and contract tests and the project file `src/pyproject.toml`. The rest of S1 (ControlNode, Replay, integration with `CameraNodeSim` and `GalvoNodeSim`) follows in later blocks of this file. The camera team's standalone copies under `Camera_Node/common/` (branch `vlt/camera-synthesis`, PR #27) were reviewed on 2026-12-05 and serve as a reference only. Modules that match the concept are taken over (`messages`, `sequence`, `sim_clock`). The rest are rebuilt against §11, see the review findings below._
+
+## 13. Test Concept & TDD Contract
+
+### Design choices inside the concept (stated, not silently picked — RULES §10.1)
+
+| # | Point the concept leaves open | Choice for synthesis | Why |
+| --- | --- | --- | --- |
+| D-1 | Several message types arriving at one receiver | One `StateLink` (one socket, one port) per expected message type. The control node binds one port for Observation and one for CameraCalibration. `drain(expected)` counts any other `type` as `Rejected('field')`. | §11 specifies `drain(expected)` on one socket. With two types on one port, every drain consumes and loses the other type (review finding #1). Port numbers are installation configuration. |
+| D-2 | CameraCalibration has no sequence number | `StateLink` keeps the newest CameraCalibration per sender. It rejects one whose `session_id` differs from the sender's session as already adopted by the Observation link (shared `SequenceTracker` instance). Before the first Observation it accepts any session. | Partial answer to review finding #2. The complete rule (revocation of a moved camera) is OQ-18 → recorded as discovered, see *Requirements discovered*. |
+| D-3 | How ClockStatus reads ptp4l | One long-lived `pmc` process in interactive mode (stdin/stdout, management socket kept open), driven by a helper `multiprocessing.Process`. The results go to the loop through shared memory (`multiprocessing.Array`, single writer, sequence counter for torn-read detection). | §11: "helper process, shared memory"; §12 NF-VLT-33: "no threads share state inside a loop process". One exec instead of 50 per second. |
+| D-4 | Helper processes of EventLog and MonitorLink | `multiprocessing.Process` plus a bounded `multiprocessing.Queue` with `put_nowait`. No other threads in the loop process apart from the queue's own feeder thread. | §11 EventLog / MonitorLink text; §12 NF-VLT-33. |
+| D-5 | Config defaults | A key with a default in §10 or a value in §11.2 gets that default. A key that §10 marks *open* or *measured by hand* (`cube_size_mm`, `rest_position_mm`, `ball_radius_mm`, `kill_switch_gpio` on the galvo node) is required, and a missing one raises `ConfigError`. Unknown keys raise `ConfigError`. | F-VLT-24: a missing file or value must produce a specific diagnostic, not a silent value. |
+| D-6 | Per-node keys and `setup_revision` | A node section (`[camera0]` … `[galvo]`) may hold only keys from a fixed per-node list (addresses, ports, `camera_id`, `trace_pin`, `kill_switch_gpio`, `store_images`). Any other key there raises `ConfigError`. The hash covers only the shared keys, so every node computes the same `setup_revision`. | §12 F-VLT-24 row: "per-node keys excluded from the hash"; review finding #7. |
+| D-7 | `monitor_host` format | `"host:port"` string, as in §10. | §10. |
+| D-8 | CameraCalibration marker limits | `marker_count` 4–50, unique `marker_ids` 0–49 (DICT_4X4_50), `marker_count` = number of IDs. | F-VLT-12 (≥ 4 markers). The machine-readable schema (8–18, IDs 0–17) is from the 800 mm setup and stale (A-4, see *Requirements discovered*). |
+| D-9 | Clock counters for F-VLT-37 | `NodeHealth` reads the frequency correction through `adjtimex` (ctypes, Linux) and counts shared-clock steps from the shared-minus-monotonic difference (step = change > 1 ms between two samples). | F-VLT-37 asks for "stepped or stopped since start"; §10 lists the clock counters. |
+| D-10 | TracePin for `RtLoop` | `RtLoop` takes an optional `trace_pin` argument and calls `second_mark()` at the first slot of every full shared-clock second. `TracePin` belongs to the laser team; until it exists, tests pass a recording fake with the §11 interface. | §11 TracePin: "called by RtLoop". |
+| D-11 | Test runner | Python standard library `unittest`, no installs. | No test runner exists yet (`test_tooling.md`). Same runner as the camera team, so the suites can merge. |
+| D-12 | Python version | Code runs on Python ≥ 3.11 (Raspberry Pi OS Bookworm, `tomllib`). | Target OS from §6. |
+| D-13 | Receiving several message types on one port (monitoring laptop) | `MessageCodec.decode(data, expected=None)` decodes by the `type` field; the node loops keep the strict `expected` form. | MonitorMessages and the mirror stream arrive on one port at the laptop (§11 MonitorLink); added 2026-12-05 after the user's question about the monitor. |
+| D-14 | A late datagram from before a sender's restart | `SequenceTracker` remembers the last 8 sessions a sender has left; a datagram of such a session is `OLDER`, not a new session. | F-VLT-23: "messages from before the sender's restart" can't update the accepted state. Without it, a late old-session datagram replaced the newer one (found while writing `test_restart_is_reported`). |
+| D-15 | Keys that are not part of `setup_revision` | Shared keys that change no measured or derived data are excluded from the hash: `dry_run`, `record_session`, `monitor_host`, `monitor_image_rate_hz`, `monitor_image_size`, `store_images`, `log_max_mb`, `addresses`, `ports`. | Otherwise a different laptop address or switching recording on would invalidate stored calibrations (galvo calibration file, F-VLT-24). |
+| D-16 | Node addresses and ports | Shared tables `addresses` (all five nodes, IPv4, required) and `ports` (`observation`, `calibration`, `target`, `galvo_status`; defaults 5010, 5011, 5020, 5030; distinct). | NF-VLT-28 static addresses; D-1 needs one port per message type. The concept names no keys for them. |
+
+### Unit tests per module
+
+All tests live in `src/tests/common/`, one file per module.
+
+| Module | Test | Input → expected | Requirement |
+| --- | --- | --- | --- |
+| `common/messages.py` | `test_roundtrip_all_types` | One valid message per type, built from the §11.1 examples → `encode` → `decode` gives an equal object; int64 fields are decimal strings on the wire | F-VLT-23, NF-VLT-27 |
+| `common/messages.py` | `test_examples_from_concept_decode` | The §11.1 JSON examples verbatim → decoded without rejection | F-VLT-23, F-VLT-25 |
+| `common/messages.py` | `test_rejections` | Malformed JSON, not an object, wrong `type`, `schema_version` 2, missing field, extra field, int64 as a number, NaN/∞, Observation > 1400 B, MonitorMessage > 60 000 B, `camera_id` 3 → `Rejected` with the matching reason; never raises | F-VLT-23 |
+| `common/messages.py` | `test_calibration_marker_limits` | 3 markers → rejected; 4 markers on IDs 0–49 → accepted; duplicate ID or count ≠ len(ids) → rejected | F-VLT-12, F-VLT-23 |
+| `common/messages.py` | `test_encode_size_limit_raises` | Oversized message → `ValueError` on `encode` | NF-VLT-27 |
+| `common/sequence.py` | `test_order_with_wrap` | last = 2³²−3, then 2³²−1, 0, 5 → NEWER each; 5 again → DUPLICATE; 4 → OLDER; last + 2³¹ → INVALID | F-VLT-23 |
+| `common/sequence.py` | `test_session_adoption` | New `session_id` → NEW_SESSION, order restarts from its seq; state unchanged on DUPLICATE/OLDER/INVALID | F-VLT-17, F-VLT-23 |
+| `common/udp_link.py` | `test_drain_keeps_newest_per_sender` | 5 Observations of one camera in a burst + 1 of another → one message per sender, the newest | NF-VLT-27, F-VLT-23 |
+| `common/udp_link.py` | `test_drain_rejects_and_counts` | Duplicate, older, malformed, wrong type → not in `latest`, each counted in `rejected` by reason | F-VLT-23 |
+| `common/udp_link.py` | `test_two_links_two_types` (D-1) | Observation and CameraCalibration sent to their two ports → each link returns its type, nothing lost | F-VLT-23, F-VLT-44 |
+| `common/udp_link.py` | `test_calibration_session_binding` (D-2) | Calibration from session A, then Observation adopts session B, then late calibration from A → rejected `session`; from B → kept | F-VLT-23, F-VLT-17 |
+| `common/udp_link.py` | `test_send_never_blocks` | Unknown peer, oversized message → `send` returns False and counts; no exception | NF-VLT-27 |
+| `common/udp_link.py` | `test_rcvbuf_set` | Socket `SO_RCVBUF` ≥ the requested size (kernel may double it) | NF-VLT-27 |
+| `common/clock_status.py` | `test_parse_pmc` | Recorded `pmc` output (slave locked, uncalibrated, no grandmaster, garbage) → offset and lock state, or None | F-VLT-18, NF-VLT-24 |
+| `common/clock_status.py` | `test_sync_rule` | Shared-memory sample: offset 0.4 ms age 50 ms → synced; offset 0.6 ms → not; age 120 ms → not; not locked → not | F-VLT-20, F-VLT-22, NF-VLT-24 |
+| `common/clock_status.py` | `test_poller_process` | Helper process with a fake `pmc` script → `sync()` becomes synced within 100 ms; fake stops answering → unsynced after the age limit; `sync()` never blocks (< 1 ms) | F-VLT-22, NF-VLT-5 |
+| `common/sim_clock.py` | `test_advance_step_sync` | `advance` moves both clocks; `step_shared` moves only shared; `set_sync(False)` → not synced; offset beyond limit → not synced | NF-VLT-22, F-VLT-20, F-VLT-22 |
+| `common/config.py` | `test_load_valid` | Valid TOML for each node → values, defaults from §10/§11.2, `profile`, `dry_run`, `record_session` | F-VLT-24 |
+| `common/config.py` | `test_range_and_type_errors` | Every key one step outside its range or wrong type → `ConfigError` naming the key | F-VLT-24, NF-VLT-10 |
+| `common/config.py` | `test_required_keys` (D-5) | Missing `rest_position_mm`, `cube_size_mm`, `ball_radius_mm`, galvo `kill_switch_gpio` → `ConfigError` | F-VLT-24 |
+| `common/config.py` | `test_cross_field_rules` | age + lead > horizon; expiry > `laser_timeout_ms`; start ≤ end amplitude; rest position outside the cube → `ConfigError` with the rule | F-VLT-24 |
+| `common/config.py` | `test_demo_profile_fixed` | Demo profile with 80/50 thresholds, timeout ≠ 100 ms, or clock limit > 0.5 ms → `ConfigError`; test profile accepts them | F-VLT-24, F-VLT-33 |
+| `common/config.py` | `test_node_sections` (D-6) | Shared key in a node section, unknown key → `ConfigError` | F-VLT-24 |
+| `common/setup_identity.py` | `test_revision_same_on_every_node` | Same file loaded as camera0, control and galvo → identical 64-hex `setup_revision`; changing a shared key, the marker map or the camera profile changes it; a per-node key does not | F-VLT-24 |
+| `common/setup_identity.py` | `test_store_and_load_calibration` | `store()` writes atomically and returns `calibration_id` = SHA-256 of the canonical content; `load_camera_calibration` gives the same object | F-VLT-24, F-VLT-44 |
+| `common/setup_identity.py` | `test_load_rejects` | Missing file, corrupt JSON, wrong `camera_id`, other `setup_revision`, wrong `profile_id` (image mode), non-finite value, tampered content (`calibration_id` ≠ hash) → `SetupError` with file and reason | F-VLT-24 |
+| `common/geometry.py` | `test_contains_clamp_distance` | Points inside, on the face, outside on one and three axes → `contains`, `clamp`, `outside_distance` exact | F-VLT-9, F-VLT-26 |
+| `common/geometry.py` | `test_point_line_distance` | Known point/line pairs, point on the line, degenerate line → exact distance; degenerate line raises `ValueError` at the call | F-VLT-6 |
+| `common/event_log.py` | `test_writes_jsonl` | 3 events → 3 JSON lines with shared time, monotonic time, kind and fields, written by the writer process | F-VLT-29 |
+| `common/event_log.py` | `test_never_blocks_and_counts_drops` | Writer process stopped (SIGSTOP), 10 000 events → every `event()` < 1 ms, `dropped` > 0; after SIGCONT a `log_dropped` line with the count | F-VLT-29, NF-VLT-6 |
+| `common/event_log.py` | `test_size_bound_keeps_safety_events` | `max_mb` reached → plain events not written, mode/safety events still written | F-VLT-29 |
+| `common/monitor_link.py` | `test_push_sends_monitor_message` | `push('status', …)` → UDP datagram at `monitor_host`, valid MonitorMessage, `monitor_seq` +1 per message | F-VLT-34, NF-VLT-11 |
+| `common/monitor_link.py` | `test_mirror_bytes_identical` | `push('mirror', encoded_target)` → the same bytes arrive | NF-VLT-29 (mirror stream, §11.7) |
+| `common/monitor_link.py` | `test_never_blocks` | Sender process stopped (SIGSTOP), 10 000 pushes → each < 1 ms, drops counted, loop memory bounded | NF-VLT-6, NF-VLT-7 |
+| `common/monitor_link.py` | `test_rate_limits` | 100 status pushes in 1 s → ≤ 20 sent; image pushes above `monitor_image_rate_hz` → dropped and counted; image > 40 kB base64 → dropped and counted | NF-VLT-8 |
+| `common/monitor_link.py` | `test_diagnostics_summary` | Events and a latch pushed → every 1 s one `diagnostics` message with state, last 20 entries and counts since start | F-VLT-40 |
+| `common/monitor_link.py` | `test_disabled_without_host` | No `monitor_host` → no process started, `push` returns at once | NF-VLT-7 |
+| `common/node_health.py` | `test_sample_fields` | `sample()` → every `health` field of §11.1 present; CPU in % of the node; clock counters filled | F-VLT-37, NF-VLT-19 |
+| `common/node_health.py` | `test_clock_step_detected` (D-9) | SimClock `step_shared(5 ms)` between two samples → `steps` +1 | F-VLT-37 |
+| `common/rt_loop.py` | `test_slots_on_grid` | SimClock-driven loop, 10 ms period, 5 ms phase → `t_slot` on the grid, `slot_index` consecutive | NF-VLT-33 |
+| `common/rt_loop.py` | `test_overrun_skips_not_queues` | Step that takes 25 ms once → `overruns` +1, next slot is the next grid point (2 slots skipped, none run late in a row) | NF-VLT-33, NF-VLT-18 |
+| `common/rt_loop.py` | `test_stats_and_histogram` | Known step durations → `wcet_hwm_ns`, `late_hwm_ns`, histogram counts | NF-VLT-33 |
+| `common/rt_loop.py` | `test_second_mark` (D-10) | Loop across 3 full seconds → `second_mark()` called 3 times, at the first slot of each second | NF-VLT-29, NF-VLT-5 |
+| `common/rt_loop.py` | `test_gc_disabled_in_loop` | Inside `step` `gc.isenabled()` is False; restored after the loop | NF-VLT-33 |
+
+### Integration tests (end to end)
+
+| Scenario | Path through the system | Synthetic input | Expected | Requirements |
+| --- | --- | --- | --- | --- |
+| Contract test, camera → control | `MessageCodec.encode` → UDP loopback → `StateLink.drain` (Observation port, CameraCalibration port) | Three senders, bursts, duplicates, reordering, restart with a new session, malformed and oversized datagrams | Only the newest valid message per sender; every bad input counted by reason; memory bounded (`rcvbuf`) | F-VLT-23, F-VLT-17, NF-VLT-27 |
+| Contract test, control ↔ galvo | Target and GalvoStatus over loopback `StateLink` | The same faults | The same | F-VLT-23, F-VLT-25 |
+| Setup agreement | `Config.load` + `SetupIdentity` for all five nodes from one installation file | One file with node sections | Five identical `setup_revision` values | F-VLT-24 |
+
+The S1 end-to-end run (CameraNodeSim × 3 → ControlNode → GalvoNodeSim) is planned in the next block, with the control node.
+
+### Synthetic test data strategy
+
+- **Messages:** builders in `src/tests/common/fixtures.py` produce one valid message per type, taken from the §11.1 examples. Each fault case is a small change to one of them. No random data. Where order matters (sequence wrap), the values are listed in the test.
+- **Configuration:** `src/tests/common/data/config_valid.toml`, `marker_map_400mm.json` (12 markers on 3 planes, ADR-VLT-026 geometry) and `camera_profile.json` (VLT-CAM-1) are versioned in the repo. Invalid variants are made in the test by changing one key.
+- **ptp4l:** recorded `pmc` answers as text files in `src/tests/common/data/pmc/`. A small fake `pmc` script (Python, reads stdin, answers from a file) stands in for the real one in the poller test.
+- **Golden values:** the §11.1 examples are the golden wire format. `setup_revision` is not frozen as a golden value, since it changes with any data file. The test checks equality across nodes and a change on any input instead.
+
+### CI constraints
+
+- No LLM, no network beyond `127.0.0.1` loopback, no hardware, no root. SCHED_FIFO and core pinning are tried and their failure is reported in `LoopStats`, not raised.
+- Run from the repository root: `python3 -m unittest discover -s src -t src -p "test_*.py"`.
+- No time-based sleeps beyond 1 s per test. Clock-dependent logic runs on `SimClock`. The whole suite stays < 30 s.
+- Only the Python standard library at runtime of `common/`; NumPy is not needed here.
+
+### Test coverage matrix
+
+Only the requirements this block touches. The full matrix grows with each block.
+
+| Requirement | Test(s) | Untested — justification |
+| --- | --- | --- |
+| F-VLT-12 (marker limits on the wire) | `test_calibration_marker_limits` | Calibration itself: camera team, S4 |
+| F-VLT-17 (session adoption) | `test_session_adoption`, `test_calibration_session_binding` | Rejoin of a real camera: S2 |
+| F-VLT-18 / F-VLT-20 / F-VLT-22 / NF-VLT-24 (clock part) | `test_parse_pmc`, `test_sync_rule`, `test_poller_process`, `test_advance_step_sync` | Real ptp4l accuracy: S2 bench |
+| F-VLT-23 | messages, sequence, udp_link tests, contract tests | — |
+| F-VLT-24 | config and setup_identity tests, setup agreement | Arming refusal on mismatch: S4/S5 (ModeMachine) |
+| F-VLT-25 (GalvoStatus format) | `test_roundtrip_all_types`, `test_examples_from_concept_decode` | Rates: laser team, S3 |
+| F-VLT-29 | event_log tests | Which events each node logs: S5 |
+| F-VLT-37 | node_health tests | Display: S7 |
+| F-VLT-40 | `test_diagnostics_summary` | Late-connect display: S7 |
+| F-VLT-6, F-VLT-9, F-VLT-26 (geometry part) | geometry tests | Use in EffectSupervisor/TargetGuard: S5/S6 |
+| NF-VLT-6, NF-VLT-7, NF-VLT-8 | event_log and monitor_link tests | 10-min traffic measurement: S7/S8 |
+| NF-VLT-19 | `test_sample_fields` | Limits on the Pi: S8 |
+| NF-VLT-22 | SimClock tests | Replay: next block |
+| NF-VLT-27 | udp_link tests | Load at peak: S8 |
+| NF-VLT-33 | rt_loop tests | WCET on target: S8 |
+
+### Test & debug tooling
+
+→ project-wide register `../test_tooling.md` (read before writing any tool; register in the same commit). This block adds: the unittest runner command and the fake `pmc` script.
+
+## Slice log
+
+<!-- One block per slice, in order. Written after the slice, never before. -->
+
+### S1, part 1 — shared package `src/common/`
+
+- **Traces to:** F-VLT-6, F-VLT-9, F-VLT-12 (wire limits), F-VLT-17, F-VLT-18, F-VLT-20, F-VLT-22, F-VLT-23, F-VLT-24, F-VLT-25, F-VLT-26, F-VLT-29, F-VLT-37, F-VLT-40, F-VLT-44, NF-VLT-6, NF-VLT-7, NF-VLT-8, NF-VLT-19, NF-VLT-22, NF-VLT-24, NF-VLT-27, NF-VLT-33 (each only in the part the modules below carry; see the coverage matrix)
+- **Decisions by the user (2026-12-05):** the control team tells the camera team about D-1 and the review findings itself; the schema update (A-4) runs as a concept revision alongside the code, before the S1 merge; commit when the shared package is green.
+- **Red:** the tests of §13 written per module before (or, for the three adopted modules, against) the code. Failing first and then fixed: `test_retired_session_is_older`, `test_restart_is_reported` (→ D-14). Two test expectations were wrong and were corrected, not the code (geometry distance, first RtLoop slot index). One code bug was found on review and got a test case first (`monitor_image_size` height checked against 320 instead of 240).
+- **Green:** `src/pyproject.toml`, `src/.gitignore`, `src/common/` — `types.py`, `messages.py` (adopted from the camera team's copy + D-8, D-13, MonitorMessage sender and session checks), `sequence.py` (adopted + D-14), `sim_clock.py` (adopted, interface of §11: no `boottime`), `udp_link.py`, `clock_status.py`, `config.py`, `setup_identity.py`, `geometry.py`, `event_log.py`, `monitor_link.py`, `node_health.py`, `rt_loop.py` (rebuilt or new). Tests in `src/tests/common/` (13 files, test data in `data/`).
+- **Refactor:** event-log writer loop simplified; the monitor kinds kept once (`messages.MONITOR_KINDS`) instead of twice.
+- **Tests:** 75 passed / 75 total — `python3 -m unittest discover -s src -t src -p "test_*.py"` (Python 3.14 and 3.11, ≈ 1 s).
+- **Interface additions to the §11 signatures** (each needed by a test of §13; to be written into the concept revision): `MessageCodec.decode(data, expected=None)` (D-13); `MonitorLink(config, node, clock, session_id, …)` — the MonitorMessage envelope needs the node session; `RtLoop(…, trace_pin=None, sleep=None)` and `run(step, max_slots=None)` (D-10, SimClock-driven tests); `ClockStatus.start()/stop()` for the helper process; `Config.parse()` and `Config.setup_items()`; `SetupIdentity.calibration_id()` and `profile_id`; `NodeHealth.sample()` adds `ram_percent` and `clock.freq_ppb`; `LoopStats` adds histograms and `rt_priority_set` / `cpu_pinned`.
+- **Requirements discovered / concept changes requested** (→ concept revision alongside the code, before the S1 merge; message items need the review of all three teams, §11.8):
+  1. D-1 one port per message type: state it in §11 StateLink and §11.1 transport; the camera node sends CameraCalibration to the calibration port.
+  2. D-2 CameraCalibration bound to the sender's adopted session; the revocation of a moved camera stays OQ-18 (camera + control team).
+  3. D-14 retired sessions are `OLDER`: add to the SequenceTracker responsibility.
+  4. D-13 decode by `type` for the monitoring laptop.
+  5. A-4: the machine-readable schemas are stale (`camera-calibration.schema.json` 8–18 markers, IDs 0–17, 800 mm geometry; no schema files for Target and GalvoStatus); update to §11.1 and F-VLT-12.
+  6. §11 MonitorServer flags a node stale after 1 s, F-VLT-40 (b) says 2 s.
+  7. §11.1 MonitorMessage examples use short session IDs (`c-5f2a91`); the code uses the node's 32-hex session (default decided 2026-12-05).
+  8. Config keys: D-15 and D-16 to be written into §10; `camera_pose_check_px` (§10) and `pose_check_max_error_px` (§11 PoseChecker) name the same value; the camera team's own keys (calibration timeout, announce period, …) are not in the concept and `Config` rejects them until they are added.
+- **Open, not a concept change:** the `pmc` answer format is [estimated] from linuxptp and is checked on a Pi in S2; `load_galvo_calibration` waits for `GalvoModel` (laser team, S3/S4); the camera team's code calls `clock.boottime()`, which §11 ClockStatus does not have — their change request if they need it.
+- **Review of the camera team's copy (PR #27):** findings #1–#11 of 2026-12-05 are fixed here (#1 → D-1, #2 → D-2, #3/#4 → D-3/D-4, #5 bounded writer without in-memory records, #6 → D-5, #7 → D-6/D-15, #8 → calibration_id check, #9 → D-8, #10 → D-9, #11 → histograms, D-10, RT failures reported).
+- **Scripts / tools added:** unittest runner command and `src/tests/common/data/fake_pmc.py` → `test_tooling.md` rev 5.
+- **Commit:** see git log, `build(VLT): S1 part 1 shared package — synthesized from 20-concept.v2.md@1`
+- **Minutes:** ≈ 25 (10:03–10:30), within the 45-min slice budget.
+
+## 14. Synthesis Gap Analysis
+
+_Runs once after the last slice._
+
+## 15. Deployment & Operational Scripts
+
+→ project-wide register `../deployment.md`
+
+## 16. Test & Debug Tooling Register
+
+→ project-wide register `../test_tooling.md`
+
+## Notes (human)
+
+<!-- Off limits for all skills. Copied verbatim on every rewrite. -->

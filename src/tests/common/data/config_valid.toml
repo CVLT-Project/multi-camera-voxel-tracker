@@ -1,0 +1,21 @@
+# Valid installation configuration for the tests: compact setup (ADR-VLT-026), all nodes on one PC.
+profile = "demo"
+
+cube_size_mm = { x = 400.0, y = 400.0, z = 400.0 }
+rest_position_mm = { x = 200.0, y = 200.0, z = 150.0 }
+ball_radius_mm = 20.0
+monitor_host = "127.0.0.1:5005"
+
+[addresses]
+camera0 = "127.0.0.1"
+camera1 = "127.0.0.1"
+camera2 = "127.0.0.1"
+control = "127.0.0.1"
+galvo = "127.0.0.1"
+
+[camera0]
+trace_pin = 22
+
+[galvo]
+kill_switch_gpio = 17
+trace_pin = 23

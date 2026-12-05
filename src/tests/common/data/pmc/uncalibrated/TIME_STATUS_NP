@@ -1,0 +1,9 @@
+	b827eb.fffe.4a1b2c-1 seq 0 RESPONSE MANAGEMENT TIME_STATUS_NP 
+		master_offset              -41250
+		ingress_time               1795432800123456789
+		cumulativeScaledRateOffset +0.000000000
+		scaledLastGmPhaseChange    0
+		gmTimeBaseIndicator        0
+		lastGmPhaseChange          0x0000'0000000000000000.0000
+		gmPresent                  true
+		gmIdentity                 b827eb.fffe.112233
