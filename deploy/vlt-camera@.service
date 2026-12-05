@@ -1,0 +1,20 @@
+[Unit]
+Description=VLT Camera Node %i
+After=ptp4l.service network-online.target
+Wants=ptp4l.service
+
+[Service]
+Type=simple
+User=vlt
+Group=video
+SupplementaryGroups=gpio
+WorkingDirectory=/opt/vlt/multi-camera-voxel-tracker/src
+Environment=PYTHONPATH=/opt/vlt/multi-camera-voxel-tracker/src
+ExecStart=/usr/bin/python3 -m camera.camera_node --camera-id %i --config /opt/vlt/multi-camera-voxel-tracker/src/config/config.toml --marker-map /opt/vlt/multi-camera-voxel-tracker/src/config/marker_map_400mm.json --profile /opt/vlt/multi-camera-voxel-tracker/src/config/camera_profile.json --log-dir /var/log/vlt
+Restart=always
+RestartSec=2
+LimitRTPRIO=99
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target

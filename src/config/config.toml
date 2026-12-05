@@ -1,0 +1,42 @@
+# Installation configuration for the compact 400 mm setup (ADR-VLT-026), format of the control
+# team's common/config.py (20-concept.v4.md §10, D-5/D-6/D-15/D-16). One file for every node.
+# Defaults of §10 / §11.2 are not repeated here. Addresses are loopback for the hardware-free runs;
+# set the static node addresses of the isolated switch (NF-VLT-28) for the real installation.
+# Camera keys (v4, OQ-19) keep their defaults: calibration_timeout_s = 10,
+# calibration_max_reprojection_px = 0.5, calibration_announce_period_ms = 500.
+
+profile = "demo"
+
+cube_size_mm = { x = 400.0, y = 400.0, z = 400.0 }
+rest_position_mm = { x = 200.0, y = 200.0, z = 150.0 }
+ball_radius_mm = 20.0
+
+pose_check_period_s = 1.0
+pose_check_max_error_px = 2.0
+
+monitor_host = "127.0.0.1:5040"          # proposal (port-map.md §2)
+monitor_image_rate_hz = 5.0
+monitor_image_size = { w = 320, h = 240 }
+store_images = false
+
+[addresses]
+camera0 = "127.0.0.1"
+camera1 = "127.0.0.1"
+camera2 = "127.0.0.1"
+control = "127.0.0.1"
+galvo = "127.0.0.1"
+
+# ports: defaults of port-map.md (observation 5010, calibration 5011, target 5020, galvo_status 5030)
+
+[camera0]
+trace_pin = 22
+
+[camera1]
+trace_pin = 22
+
+[camera2]
+trace_pin = 22
+
+[galvo]
+kill_switch_gpio = 17                    # value of the control team's test fixture; laser team to confirm (OQ-4)
+trace_pin = 23

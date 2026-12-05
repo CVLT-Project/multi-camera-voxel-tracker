@@ -75,18 +75,18 @@
     },
     "marker_count": {
       "type": "integer",
-      "minimum": 8,
-      "maximum": 18
+      "minimum": 4,
+      "maximum": 50
     },
     "marker_ids": {
       "type": "array",
       "uniqueItems": true,
-      "minItems": 8,
-      "maxItems": 18,
+      "minItems": 4,
+      "maxItems": 50,
       "items": {
         "type": "integer",
         "minimum": 0,
-        "maximum": 17
+        "maximum": 49
       }
     }
   },
@@ -104,5 +104,5 @@
       }
     }
   },
-  "description": "K and R are row-major; K describes the 640x480 Observation pixel plane after the documented sensor-stream crop/resize transform. R maps right/down/forward camera axes into cube axes; t_mm is the camera optical origin in cube coordinates. Cross-field checks: positive focal lengths, valid rotation, finite values, marker_count==len(marker_ids), at least four markers on each of two planes, matching hashes/session. UTF-8 JSON <=1400 bytes."
+  "description": "K and R are row-major; K describes the 640x480 Observation pixel plane after the documented sensor-stream crop/resize transform. R maps right/down/forward camera axes into cube axes; t_mm is the camera optical origin in cube coordinates. Cross-field checks: positive focal lengths, valid rotation, finite values, marker_count==len(marker_ids), at least four markers on at least two planes (F-VLT-12); marker IDs of ArUco DICT_4X4_50 (0-49), matching hashes/session. UTF-8 JSON <=1400 bytes."
 }
