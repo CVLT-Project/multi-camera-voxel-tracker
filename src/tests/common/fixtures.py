@@ -1,8 +1,4 @@
-"""Test data: the §11.1 message examples of 20-concept.v2.md (the reference wire format).
-
-MonitorMessage session IDs use the node session format (32 hex digits); the concept's
-examples show shortened IDs there (default decided 2026-12-05, see 30-synthesis.md).
-"""
+"""Test data: the §11.1 message examples of 20-concept.v3.md (the reference wire format; status payload shortened)."""
 
 from __future__ import annotations
 
@@ -93,7 +89,7 @@ MONITOR_STATUS = {
     "type": "MonitorMessage",
     "schema_version": 1,
     "node": "control",
-    "session_id": "c5f2a91c5f2a91c5f2a91c5f2a91c5f2",
+    "session_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
     "monitor_seq": 48211,
     "t_ns": "1795432800153456789",
     "kind": "status",
