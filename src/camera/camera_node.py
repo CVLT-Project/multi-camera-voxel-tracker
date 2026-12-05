@@ -35,9 +35,7 @@ from common.udp_link import StateLink
 from common.types import MonoNs, Ns
 
 # Camera-team values that are not configuration keys yet (OQ-19): the concept's numbers.
-CALIBRATION_TIMEOUT_NS = 10_000_000_000          # F-VLT-12: calibration at start ≤ 10 s
-CALIBRATION_MAX_REPROJECTION_PX = 0.5            # F-VLT-12
-CALIBRATION_ANNOUNCE_PERIOD_NS = 500_000_000     # §11 interfaces: CameraCalibration every 500 ms
+# Calibration timeout, reprojection limit and announce period are configuration keys (§10, OQ-19).
 STATUS_PERIOD_NS = 50_000_000                    # status ≤ 20 Hz (§11.1)
 HEALTH_PERIOD_NS = 1_000_000_000                 # health every 1 s (§11.1); diagnostics: MonitorLink
 
@@ -94,7 +92,7 @@ class CameraNode:
             clock=clock,
             session_id=self.session_id,
             setup_revision=setup.revision,
-            max_reprojection_px=CALIBRATION_MAX_REPROJECTION_PX,
+            max_reprojection_px=float(config.get("calibration_max_reprojection_px")),
         )
         max_pose_err = float(config.get("pose_check_max_error_px"))
         self.pose_checker = PoseChecker(marker_map=marker_map, max_error_px=max_pose_err)
@@ -128,7 +126,8 @@ class CameraNode:
         self.balls_detected: int = 0
         self.spots_detected: int = 0
 
-        self._cal_announce_period_ns = CALIBRATION_ANNOUNCE_PERIOD_NS
+        self._cal_timeout_ns = int(float(config.get("calibration_timeout_s")) * 1_000_000_000)
+        self._cal_announce_period_ns = int(config.get("calibration_announce_period_ms")) * 1_000_000
         self._pose_period_ns = int(float(config.get("pose_check_period_s")) * 1_000_000_000)
         self._status_period_ns = STATUS_PERIOD_NS
         img_rate = float(config.get("monitor_image_rate_hz"))
@@ -166,7 +165,7 @@ class CameraNode:
         self.frame_source.start()
         if self._pose_worker is not None:
             self._pose_worker.start()
-        deadline = self.clock.mono() + CALIBRATION_TIMEOUT_NS
+        deadline = self.clock.mono() + self._cal_timeout_ns
 
         def _frame_iter():
             while self.clock.mono() <= deadline:

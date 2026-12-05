@@ -145,6 +145,10 @@ _SHARED: dict[str, _Key] = {
     "run_end_amplitude_mm": _Key(_POSITIVE, 50.0),
     "pose_check_period_s": _Key(_number(0, 1, positive=True), 1.0),
     "pose_check_max_error_px": _Key(_POSITIVE, 2.0),
+    # Camera node (v4, OQ-19): limits of F-VLT-12 and the CameraCalibration period of §11.
+    "calibration_timeout_s": _Key(_number(1, 10), 10.0),
+    "calibration_max_reprojection_px": _Key(_number(0.1, 0.5), 0.5),
+    "calibration_announce_period_ms": _Key(_int(100, 1000), 500),
     "log_max_mb": _Key(_int(1, 10_000), 50),
     "monitor_host": _Key(_host_port, None),
     "monitor_image_rate_hz": _Key(_number(0, 5), 5.0),
@@ -155,7 +159,8 @@ _SHARED: dict[str, _Key] = {
 }
 # Not part of setup_revision: they change no measured or derived data (D-15).
 _OPERATIONAL = frozenset({"dry_run", "record_session", "monitor_host", "monitor_image_rate_hz",
-                          "monitor_image_size", "store_images", "log_max_mb", "addresses", "ports"})
+                          "monitor_image_size", "store_images", "log_max_mb", "addresses", "ports",
+                          "calibration_timeout_s", "calibration_announce_period_ms"})
 # Per-node keys (D-6); kill_switch_gpio only on the galvo node, and required there.
 _NODE_KEYS: dict[str, dict[str, _Key]] = {
     n: {"trace_pin": _Key(_PIN, None)} for n in NODES

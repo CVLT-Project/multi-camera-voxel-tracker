@@ -32,6 +32,9 @@ class ConfigTest(unittest.TestCase):
                 self.assertEqual(c.get("fusion_period_ms"), 10.0)          # default from §11.2
                 self.assertEqual(c.get("laser_timeout_ms"), 100)           # default from §10
                 self.assertEqual(c.get("monitor_host"), ("127.0.0.1", 5005))
+                self.assertEqual(c.get("calibration_timeout_s"), 10.0)     # v4 defaults (OQ-19)
+                self.assertEqual(c.get("calibration_max_reprojection_px"), 0.5)
+                self.assertEqual(c.get("calibration_announce_period_ms"), 500)
         self.assertEqual(Config.load(VALID, "galvo").get("kill_switch_gpio"), 17)
         self.assertEqual(Config.load(VALID, "camera0").get("trace_pin"), 22)
         self.assertIsNone(Config.load(VALID, "camera1").get("trace_pin"))
@@ -57,6 +60,9 @@ class ConfigTest(unittest.TestCase):
             "release_speed_mm_s": [19, 501],
             "monitor_image_rate_hz": [-0.1, 5.1],
             "pose_check_period_s": [0, 1.1],
+            "calibration_timeout_s": [0.9, 10.1, "10"],
+            "calibration_max_reprojection_px": [0.09, 0.51],
+            "calibration_announce_period_ms": [99, 1001, 500.0],
             "fusion_period_ms": [0, -1],
             "profile": ["prod"],
             "dry_run": ["half"],
@@ -133,9 +139,11 @@ class ConfigTest(unittest.TestCase):
         items = [Config.load(VALID, n).setup_items() for n in sorted(NODES)]
         self.assertTrue(all(i == items[0] for i in items))
         for key in ("trace_pin", "kill_switch_gpio", "monitor_host", "addresses", "ports",
-                    "dry_run", "record_session", "store_images"):
+                    "dry_run", "record_session", "store_images",
+                    "calibration_timeout_s", "calibration_announce_period_ms"):
             self.assertNotIn(key, items[0])
         self.assertIn("cube_size_mm", items[0])
+        self.assertIn("calibration_max_reprojection_px", items[0])   # decides which calibrations are valid
 
 
 if __name__ == "__main__":

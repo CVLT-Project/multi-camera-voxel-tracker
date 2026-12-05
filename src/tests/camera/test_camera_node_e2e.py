@@ -255,6 +255,28 @@ class CameraNodeE2ETests(unittest.TestCase):
                 cam_tx.close()
                 ctrl.close()
 
+    def test_calibration_keys_come_from_config(self) -> None:
+        """OQ-19 (v4): timeout, reprojection limit and announce period are read from Config, not constants."""
+        cfg = load_config("camera0", calibration_timeout_s=4.0, calibration_max_reprojection_px=0.3,
+                          calibration_announce_period_ms=200)
+        clock = SimClock()
+        scenario = Scenario.swing(release_mm=130.0, duration_s=0.5, seed=3, t0_ns=clock.now(), setup_revision=self.setup.revision)
+        ctrl = ControlPorts()
+        cam_tx = ctrl.sender()
+        with tempfile.TemporaryDirectory() as tmp:
+            log = EventLog(Path(tmp) / "events.jsonl", clock, max_mb=50)
+            try:
+                node = CameraNode(cfg, self.setup, clock, cam_tx, log, RecordingMonitor(), profile=self.profile,
+                                  marker_map=self.marker_map, session_id=new_session(),
+                                  frame_source=self.sim_source(scenario, 0, clock), camera_id=0)
+                self.assertEqual(node._cal_timeout_ns, 4_000_000_000)
+                self.assertEqual(node._cal_announce_period_ns, 200_000_000)
+                self.assertEqual(node.calibrator.max_reprojection_px, 0.3)
+            finally:
+                log.close()
+                cam_tx.close()
+                ctrl.close()
+
     def test_real_monitor_link_receives_camera_status(self) -> None:
         """CN-L14 path through the control team's MonitorLink: valid MonitorMessages and mirrors on the wire."""
         laptop = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

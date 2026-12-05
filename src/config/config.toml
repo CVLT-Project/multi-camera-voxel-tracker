@@ -1,9 +1,9 @@
 # Installation configuration for the compact 400 mm setup (ADR-VLT-026), format of the control
-# team's common/config.py (20-concept.v3.md §10, D-5/D-6/D-15/D-16). One file for every node.
+# team's common/config.py (20-concept.v4.md §10, D-5/D-6/D-15/D-16). One file for every node.
 # Defaults of §10 / §11.2 are not repeated here. Addresses are loopback for the hardware-free runs;
 # set the static node addresses of the isolated switch (NF-VLT-28) for the real installation.
-# The camera team's own values (calibration timeout 10 s, ≤ 0.5 px, announce every 500 ms) are
-# not configuration keys yet (OQ-19); camera/camera_node.py uses the concept values.
+# Camera keys (v4, OQ-19) keep their defaults: calibration_timeout_s = 10,
+# calibration_max_reprojection_px = 0.5, calibration_announce_period_ms = 500.
 
 profile = "demo"
 

@@ -1,7 +1,7 @@
 # Camera Node — Current State, `OQ-18`, and Team Synchronization
 
 **Audience:** Camera, Control, and Laser teams  
-**Baseline:** `20-concept.v3.md` rev 1 (`ADR-VLT-026` accepted `2026-12-03`, `ADR-VLT-027` rejected; shared-package findings D-1…D-16)  
+**Baseline:** `20-concept.v4.md` rev 2 (v4 accepted `2026-12-05`; `ADR-VLT-026` accepted `2026-12-03`, `ADR-VLT-027` rejected; shared-package findings D-1…D-16)  
 **Branch:** `vlt/camera-on-control-common` (camera code in `src/`, on the control team's `src/common/`)
 
 ---
@@ -62,8 +62,8 @@ Remember per `20-concept.v2.md §11.8`, **any wire message change requires revie
 ### With Control Team
 1. **Resolve `OQ-18`** (above) before `S2` integration.
 2. **Consume `CameraNodeSim` (`S1`):** `src/sim/camera_node_sim.py` + `src/sim/scenario.py` are ready to feed `ControlNode` over UDP (peers `observation` and `calibration`) with `400 mm` compact-setup calibrations and `MessageFaults`.
-3. **Shared package `src/common/` (done 2026-12-05):** the camera code runs on the control team's package; the standalone copies are gone. Added with the control team's approval: `ClockStatus.boottime()` / `SimClock.boottime()` (sensor timestamps) and `RtLoop.run_paced()` (frame-paced loop). Still open: **`OQ-19`**: the camera's own configuration keys (calibration timeout 10 s, ≤ 0.5 px, announce period 500 ms) are not in `Config`; `camera_node.py` uses the concept values as constants until they are.
-4. **`MonitorMessage` payload review (`rev 34`, before `S7`):**
+3. **Shared package `src/common/` (done 2026-12-05):** the camera code runs on the control team's package; the standalone copies are gone. Added with the control team's approval: `ClockStatus.boottime()` / `SimClock.boottime()` (sensor timestamps) and `RtLoop.run_paced()` (frame-paced loop). **`OQ-19` resolved (v4):** `calibration_timeout_s`, `calibration_max_reprojection_px` and `calibration_announce_period_ms` are `Config` keys; `camera_node.py` reads them.
+4. **`MonitorMessage` payloads (`rev 34`, approved by all three teams 2026-12-05):**
    - Camera `status`, `image`, `health`, `diagnostics`, and `event` payloads are implemented per `20-concept.v2.md §11.1`.
    - `diagnostics` is now built by the shared `MonitorLink` (counts since start + last 20 events), which closes `CAM-R05`.
 5. **Schemas (`A-4` & `ADR-VLT-026` sync in `planning/build/VLT/`):**

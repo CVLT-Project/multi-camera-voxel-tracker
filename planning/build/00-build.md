@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 50
+revision: 51
 created: 2026-11-02T15:27
-updated: 2026-12-05T16:45
+updated: 2026-12-05T17:10
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -37,7 +37,7 @@ register: —
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
 | 2 | concept | VLT/20-concept.v4.md (v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
-| 3 | synthesis | VLT/30-synthesis.md | stale | 3 | 2026-12-05T10:03 | | |
+| 3 | synthesis | VLT/30-synthesis.md | in_progress | 4 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
 ### Gates VLT
@@ -117,12 +117,13 @@ register: —
 | 2026-12-05 15:55 | VLT | synthesis | slice done | S1/S2/S4 camera part: camera code from `vlt/camera-synthesis` ported onto `src/common/` (branch `vlt/camera-on-control-common`); control team approved `ClockStatus.boottime()` and `RtLoop.run_paced()`; 104/104 tests green (synthesis rev 3) |
 | 2026-12-05 16:15 | VLT | concept | redo (draft) | concept v4 (version 0.4, rev 1, `status: in_progress`) drafted from synthesis rev 3: boottime, run_paced, MarkerMap module, CameraNode signature, proposed answer to OQ-19; new finding A-9 (camera second mark up to one frame late, NF-VLT-5). Current concept stays v3@1 until the sponsor accepts v4; not committed (RULES §6: commit on acceptance) |
 | 2026-12-05 16:45 | VLT | concept | accepted | the camera, control and laser teams approved the v3 port and message items (D-1, D-2, D-13, D-14, D-16, `addresses` / `ports`), the MonitorMessage kinds and payloads (rev 34) and the v4 changes; the sponsor accepted v4 (chat). `VLT/20-concept.v4.md` rev 2, status done, current concept version 0.4; OQ-19 resolved (three camera keys in §10); *proposed* markers removed. A-9 and OQ-18 stay open. Synthesis marked `stale` (document first, code follows): the code already follows v4 except the OQ-19 keys in `Config` |
+| 2026-12-05 17:10 | VLT | synthesis | redo (v4 sync) | synthesis rev 4 cites `20-concept.v4.md@2`: OQ-19 keys `calibration_timeout_s`, `calibration_max_reprojection_px`, `calibration_announce_period_ms` in `common/config.py` (reprojection limit hashed into `setup_revision`, the other two operational); camera node reads them; 105/105 tests green. Stale cleared |
 
 ## Open items for the Director
 
 - Concept done 2026-11-19 (rev 35). Next: synthesis, starting with S1 (walking skeleton, hardware-free), S7 right after.
 - ~~Concept revision needed before the S1 merge~~ — done: `VLT/20-concept.v3.md` accepted 2026-12-05. The v3 port and message items were approved by all three teams on 2026-12-05.
-- Concept v4 accepted 2026-12-05 (current, version 0.4). Synthesis `stale`: redo cites v4; control team adds the OQ-19 keys to `Config`, camera node reads them instead of its constants. Still open: A-9 (camera second mark, options a/b/c, before the NF-VLT-5 measurement) and OQ-18 (moved-camera calibration revocation, before S2; for v5).
+- Concept v4 accepted 2026-12-05 (current, version 0.4); synthesis synced to v4 (rev 4, OQ-19 keys in `Config`). Still open: A-9 (camera second mark, options a/b/c, before the NF-VLT-5 measurement) and OQ-18 (moved-camera calibration revocation, before S2; for v5).
 - Tracked open items from Gate 2: A-5 / R-1 (camera mode: field of view vs. ≥ 80 fps, bench check in S2 — S2 accepted only with it) and A-6 / R-2 (Python timing, bench checks in S2 and S3). A failure leads to a change request (NF-VLT-18, layout or compiled kernel).
 - Name the owner of `deploy/` (node image and setup scripts; NF-VLT-13, NF-VLT-28) before S8.
 - A-4: camera Observation schema now includes the approved stage stamps (M4 reporting, 2026-12-01); camera timing profile and reference bench plan are aligned too. Target/GalvoStatus schema alignment remains open before S1; runtime camera contract/adoption tests remain to be implemented.

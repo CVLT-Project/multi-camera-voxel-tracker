@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 3
+revision: 4
 created: 2026-12-05T10:03
-updated: 2026-12-05T15:55
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), CONTEXT.md, decisions/, test_tooling.md@5, deployment.md@2
+updated: 2026-12-05T17:10
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), CONTEXT.md, decisions/, test_tooling.md@5, deployment.md@2
 feature: VLT
 git: yes
 ---
@@ -155,6 +155,7 @@ Tests live in `src/tests/camera/`; they need `numpy` and `opencv-python` (extra 
 | `common/camera_model.py` | `test_camera_model.py` | project → ray round trip with distortion; sphere hit | F-VLT-3, F-VLT-6, F-VLT-12 |
 | `camera/detector.py` | `test_detector.py` | rendered frames: ball/spot/faults, static marker mask, rolling-shutter rectification | F-VLT-1, F-VLT-2, F-VLT-43, NF-VLT-17 |
 | `camera/calibrator.py`, `pose_checker.py` | `test_calibrator_and_pose.py` | 3 cameras ≤ 0.5 px; too few markers / one plane / timeout; > 2 px shift; worker process | F-VLT-12 |
+| `common/config.py` (v4) | `test_config.py` (extended) | the three camera keys default to 10 s / 0.5 px / 500 ms; out of range or wrong type → `ConfigError`; timeout and announce period outside `setup_items`, reprojection limit inside | F-VLT-12, F-VLT-24 |
 | `tools/generate_markers.py` | `test_generate_markers.py` | PDF/PNG sheets detect upright, labels match planes | F-VLT-12 (S4 markers) |
 
 | Scenario | Path | Expected | Requirements |
@@ -162,6 +163,7 @@ Tests live in `src/tests/camera/`; they need `numpy` and `opencv-python` (extra 
 | CameraNode loop | `SimFrameSource` + `SimClock` → `CameraNode` → observation port and calibration port | CameraCalibration only on the calibration port, Observations only on the observation port (D-1); sync flag; missing timestamp dropped; `camera_moved` ≤ 1 s; images ≤ 320 × 240 and ≤ 40 kB; one mirror per sent message | F-VLT-1, F-VLT-2, F-VLT-12, F-VLT-20, F-VLT-23, F-VLT-43, NF-VLT-8 |
 | Restart | two CameraNode instances, one control receiver | new session adopted; the new session's calibration accepted after its Observation (D-2) | F-VLT-17, F-VLT-23, F-VLT-44 |
 | `--sim` CLI | `camera.camera_node.main` | runs; stored calibration passes `SetupIdentity.load_camera_calibration` | F-VLT-24, F-VLT-12 |
+| Camera keys (v4) | `CameraNode` built from a `Config` with non-default camera keys | calibration timeout, Calibrator reprojection limit and announce period follow the keys | F-VLT-12, F-VLT-24 |
 | Paced run | `CameraNode.run()` on `RtLoop.run_paced` | 20 frames → 20 steps, 20 Observations | NF-VLT-33 |
 | Real MonitorLink | CameraNode → `MonitorLink` → loopback "laptop" socket | MonitorMessages `status`, `image` with node `camera0` and the node session; mirrored Observation | F-VLT-34, F-VLT-38, NF-VLT-11 |
 | CameraNodeSim | `Scenario` → `CameraNodeSim` → both ports | duplicates/corrupt rejected; no type mix-up; calibration accepted | NF-VLT-31, F-VLT-23 |
@@ -212,6 +214,19 @@ Tests live in `src/tests/camera/`; they need `numpy` and `opencv-python` (extra 
 - **Scripts / tools:** `test_tooling.md` rev 6 (runner row covers the camera tests; `--sim` runner, reference/CN-T7 tools, marker generator registered with `src/` paths); `deployment.md` rev 3 (Pi setup script at `deploy/setup_pi.sh`, installs `src/`).
 - **Commit:** see git log, `build(VLT): S1/S2/S4 camera part on the shared package — synthesized from 20-concept.v3.md@1`
 - **Minutes:** ≈ 60.
+
+### v4 sync — camera configuration keys (OQ-19)
+
+- **Traces to:** F-VLT-12, F-VLT-24
+- **Decisions:** concept v4 accepted 2026-12-05 (`20-concept.v4.md@2`); the three teams approved the v3 port and message items and the v4 changes. The synthesis `stale` after the concept redo is resolved here: the code already followed v4 except OQ-19.
+- **Red:** `test_config.py` extended (defaults, ranges, `setup_items`) and `test_calibration_keys_come_from_config` added; written together with the code, not run red separately (the old `Config` rejects the keys as unknown).
+- **Green:** `common/config.py`: keys `calibration_timeout_s` (float, 1–10, default 10), `calibration_max_reprojection_px` (float, 0.1–0.5, default 0.5), `calibration_announce_period_ms` (int, 100–1000, default 500); timeout and announce period are operational (left out of `setup_revision`, D-15), the reprojection limit is in it (it decides which calibrations are valid). `camera/camera_node.py` reads the keys; the three module constants are gone. `src/config/config.toml` comment updated (defaults used).
+- **Refactor:** none.
+- **Tests:** 105 passed / 105 total — same runner as above (WSL Ubuntu, Python 3.12).
+- **Note:** `setup_revision` changes once for every installation, because `calibration_max_reprojection_px` is a new hashed key; stored calibrations of an older revision are rejected and recalibrated at start (F-VLT-12), as intended.
+- **Open, not changed here:** A-9 (camera second mark, options a/b/c), OQ-18, replay hang on recorded frames.
+- **Commit:** see git log, `build(VLT): v4 sync — camera configuration keys — synthesized from 20-concept.v4.md@2`
+- **Minutes:** ≈ 20.
 
 ## 14. Synthesis Gap Analysis
 
