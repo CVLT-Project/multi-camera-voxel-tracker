@@ -1,7 +1,7 @@
 # Port Map (`VLT`)
 
 **Applies to:** all nodes (`camera0`, `camera1`, `camera2`, `control`, `galvo`) and the monitoring laptop. Owners: camera team, control team, laser team.
-**Status:** 2026-12-05, written by the control team. It follows [20-concept.v3.md](20-concept.v3.md): §10 (`addresses`, `ports`, `monitor_host`), §11 StateLink and *Inter-module interfaces*, §11.1 *Ports* and *MonitorMessage kinds*, §11 MonitorLink. The port and message items are marked there as *proposed — review of all three teams pending* (§11.8). Rows marked **proposal** below (monitor and dashboard port) are proposals in the concept too.
+**Status:** 2026-12-05, written by the control team. It follows [20-concept.v3.md](20-concept.v3.md): §10 (`addresses`, `ports`, `monitor_host`), §11 StateLink and *Inter-module interfaces*, §11.1 *Ports* and *MonitorMessage kinds*, §11 MonitorLink. The port and message items are marked there as *proposed — review of all three teams pending* (§11.8). Rows marked **proposal** below (monitor and dashboard port) are proposals in the concept too. **Update 2026-12-08 ([20-concept.v6.md](20-concept.v6.md), accepted):** the monitor and dashboard ports are settled in S7 part 1 — 5040 and `127.0.0.1:8080`.
 **Implemented in:** `src/common/config.py` (`ports`, `addresses`, `monitor_host`), `src/common/udp_link.py` (`StateLink`), `src/common/monitor_link.py` (`MonitorLink`).
 
 ---
@@ -22,8 +22,8 @@
 | `ports.calibration` | **5011** | `CameraCalibration` | control | camera0, camera1, camera2 |
 | `ports.target` | **5020** | `Target` | galvo | control |
 | `ports.galvo_status` | **5030** | `GalvoStatus` | control | galvo |
-| `monitor_host` (port part) | none, **proposal 5040** | `MonitorMessage` (all kinds) + mirror stream | monitoring laptop | every node |
-| MonitorServer HTTP (`bind_http`) | none, **proposal 8080** | dashboard, HTTP + server-sent events | browser on the laptop | monitoring laptop |
+| `monitor_host` (port part) | none, **5040** (v6) | `MonitorMessage` (all kinds) + mirror stream | monitoring laptop | every node |
+| MonitorServer HTTP (`bind_http`) | **`127.0.0.1:8080`** (v6), loopback only | dashboard, HTTP + server-sent events | browser on the laptop | monitoring laptop |
 | PTP (ptp4l, UDP/IPv4) | 319 event, 320 general | IEEE 1588 messages, multicast 224.0.1.129 | every node | every node; the control node is grandmaster |
 | SSH | 22 | administration only, key-only (ADR-VLT-014) | every node | team machine |
 
@@ -90,6 +90,6 @@ The IP addresses are placeholders. The real ones are fixed in the deployment (NF
 
 ## 7. Open points
 
-- **Monitor UDP port and dashboard HTTP port.** The concept gives no default for either. `monitor_host` is required as `host:port` (§10, D-7), and `bind_http` is a MonitorServer argument. 5040 and 8080 are proposals, to be settled in S7.
+- **Monitor UDP port and dashboard HTTP port.** The concept gives no default for either. `monitor_host` is required as `host:port` (§10, D-7), and `bind_http` is a MonitorServer argument. Settled in S7 part 1 (v6): UDP 5040, HTTP `127.0.0.1:8080`, so the dashboard is not served to the demo network.
 - **Team review.** The ports and the one-port-per-type rule are in concept v3 as *proposed*; the camera and laser teams review them before the S1 merge. If the concept and this document disagree, the concept wins.
 - **Firewall.** NF-VLT-28 puts the nodes on an isolated switch. If a node firewall is used anyway, it must allow exactly the inbound ports in §4.
