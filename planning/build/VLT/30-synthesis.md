@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 5
+revision: 7
 created: 2026-12-05T10:03
-updated: 2026-12-05T17:50
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), CONTEXT.md, decisions/, test_tooling.md@5, deployment.md@2
+updated: 2026-12-08T13:10
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
 feature: VLT
 git: yes
 ---
@@ -169,6 +169,74 @@ Tests live in `src/tests/camera/`; they need `numpy` and `opencv-python` (extra 
 | CameraNodeSim | `Scenario` → `CameraNodeSim` → both ports | duplicates/corrupt rejected; no type mix-up; calibration accepted | NF-VLT-31, F-VLT-23 |
 | Setup invalid, reference data, CN-T7 | `main` with a broken marker map; export/validate/replay; offset fit | `setup_invalid` logged, exit 2; 18 records; 2 ms bias detected | F-VLT-24, NF-VLT-21, F-VLT-43 |
 
+### Monitor, S7 part 1 (revision 6)
+
+_Decided by the user on 2026-12-08: S7 is built in two parts, the same way S1 was. Part 1 is built now, before the rest of S1, against the camera side that exists: `MonitorServer`, the dashboard, the stale flag, the sequence check of the monitor's own input, the session file, and the `PlausibilityChecker` checks that need only one camera node's data. Part 2 follows the control node (rest of S1). It covers the views and checks that need `slot`, `target_record`, `run_result` or ChainStats: overlays of the fused position (F-VLT-38), chain statistics (F-VLT-39), sent vs received across nodes, the ball-track checks, SessionRecorder and the replay acceptance. Branch `vlt/monitor`._
+
+**Design choices (stated, not silently picked — RULES §10.1)**
+
+| # | Point the concept leaves open | Choice for synthesis | Why |
+| --- | --- | --- | --- |
+| D-17 | Testing `MonitorServer` without sockets and real time | Two methods besides the §11 signature: `feed(data: bytes, t_arrival: MonoNs)` takes one datagram, and `view(t_now: MonoNs) -> dict` returns what the dashboard shows. `serve_forever()` only moves datagrams from the UDP socket to `feed` and `view` to HTTP. The HTTP handler is a small nested class (stdlib `http.server` needs a subclass). | §11 gives only `__init__` and `serve_forever`; a test that needs a socket and real seconds for the 2 s stale rule would be slow and flaky. Interface addition → concept revision (document first). |
+| D-18 | Clock of the laptop | Arrival times, stale (2 s) and the 1 s windows use the laptop's local monotonic clock. Node times (`t_ns`, `t_exposure_ns`, …) are only compared with each other, never with the laptop. | The laptop is not a PTP node (§11.3); NF-VLT-7 forbids anything in the loop depending on it. |
+| D-19 | Gaps in the monitor's own input | Per node and session: `monitor_seq` of MonitorMessages; per sender and message type: `frame_seq` of mirrored Observations, `seq` of mirrored Target and GalvoStatus (CameraCalibration has none). A gap marks that sender "monitor data incomplete" for 1 s from the last gap. A new session starts a new count and is no gap. While a sender is incomplete, its data is not given to `PlausibilityChecker`. | §11 MonitorServer and PlausibilityChecker: incomplete input is marked, its checks are skipped. `frame_seq` counts sent Observations without holes (`CameraNode`), so a hole is a loss on the way to the laptop. |
+| D-20 | Worst pairwise offset (F-VLT-18) | max − min of the latest `clock_offset_ns` over the synchronized, non-stale nodes. Flagged above π = 2 × `clock_sync_limit_ms` (1 ms with the default 0.5). | F-VLT-18: π = 1 ms; NF-VLT-24 gives the per-node limit π/2 as the config key. |
+| D-21 | Which limits the overview highlights (F-VLT-37) in part 1 | Per camera: `frame_rate_fps` < 80 (F-VLT-43); clock offset > `clock_sync_limit_ms` (NF-VLT-24); not synchronized; `reprojection_px` > `pose_check_max_error_px` (F-VLT-12); camera action high-water mark > 4 ms (§11.2 T1 stage 2). Across nodes: different `software_version` or `setup_revision`; worst pairwise offset > π; a node whose clock `steps` or `stopped` changed since its first health message. Each highlighted value is shown with its limit. | The limits that exist for the data part 1 receives. Control and galvo limits come with part 2. |
+| D-22 | Dashboard technology | One static page `monitor/dashboard/index.html` with plain JavaScript and CSS, no framework, no external files (the demo network is isolated). The server pushes the whole view as one server-sent event every 250 ms; images go in the same event. The browser draws the camera's own detection (ball circle, spot cross) on the image. **Layout (agreed with the user on 2026-12-08 on a clickable mockup):** dark theme; sized for the monitoring laptop's free area (1920 × 1200 panel minus bar, gaps and borders ≈ 1876 × 1010 in the browser); a top bar that is always visible (mode, not-armed reason, latch, kill switch, one badge per node: ok / highlighted / stale with its age / not seen, worst clock offset with π, "monitor data incomplete"); four tabs. **Live:** the three camera images at 480 × 360 with the facts under each (calibration, pose check, frame rate, ball and spot, clock offset, each with its limit), a side panel for tracking and galvo/laser, a strip with the latest events and incidents. **Health:** one row per node, each value with its limit, red outside, amber where a node differs from the others, grey rows for stale nodes; a click on a badge opens the node's row. **Incidents & events:** incident list with node and check filters; per node the state and events since its start. **Chain statistics:** placeholder. Areas that need the control or galvo node are shown greyed out ("no control node") until part 2, so the layout does not change. | §11: "HTTP + server-sent events, stdlib only". 4 updates/s meets "at least once per second" (F-VLT-34/37) with margin. |
+| D-26 | Configuration on the laptop | `MonitorServer` reads the installation file with `Config.load(path, "control")` and uses only shared keys (`clock_sync_limit_ms`, `pose_check_max_error_px`, `store_images`, `monitor_host`). | The laptop is not a node and has no section; the monitor belongs to the control team (§11.8). One file for the whole installation stays true. |
+| D-23 | Ports (confirmed by the user 2026-12-08) | UDP: the port part of `monitor_host`, bound on all interfaces of the laptop (5040 in `config.toml`). HTTP: `127.0.0.1:8080`, local browser only, so the dashboard is not served to the demo network. | port-map.md: 5040/8080 to be settled in S7. Loopback HTTP keeps the laptop from offering a service to the nodes' network (NF-VLT-10). |
+| D-24 | Session file | One JSON-lines file per server start in a session folder (`--session-dir`, default `monitor_sessions/`): every received datagram except `image` with its arrival time, and every incident. Images are never written unless `store_images` is true (then as separate JPEG files next to it). | §11 MonitorServer: "saves the mirror stream, incidents and chain statistics per session as a file (no images)"; NF-VLT-11. Chain statistics: part 2. |
+| D-25 | Part-1 plausibility checks (single camera node) | `timestamp_order` (`t_exposure ≤ t_readout ≤ t_detected ≤ t_sent`); `time_backwards` (`t_exposure_ns` earlier than the previous one of the same session); `camera_input` (`t_readout − t_exposure` > 6 ms, T1 stage 1 readout part); `camera_action` (`t_sent − t_readout` > 4 ms, T1 stage 2 WCET); `clock_offset` (\|`clock_offset_ns`\| > `clock_sync_limit_ms`); `frame_rate` (< 80 Observations in a 1 s arrival window, checked once per second per camera; a pause > 1 s between two arrivals starts a new window instead, because a sender that stops is the stale rule's case). Limits come from the `wcet` argument and `Config`. | §11 PlausibilityChecker lists these among its checks; the cross-node ones need part 2. |
+
+**Unit tests** — `src/tests/monitor/`, standard library only (the laptop does not need NumPy or OpenCV in part 1).
+
+| Module | Test | Input → expected | Requirement |
+| --- | --- | --- | --- |
+| `monitor/monitor_server.py` | `test_latest_per_node_and_kind` | status, health and image of `camera1` fed → `view` holds the newest of each under `camera1` | F-VLT-34 |
+| | `test_decodes_mirror_and_counts_rejects` | mirrored Observation and CameraCalibration fed → shown under `camera<id>`; garbage, oversized and wrong-schema datagrams → counted by reason, never raise | F-VLT-23, D-13 |
+| | `test_stale_after_2s` | last datagram at t → at t + 1.9 s not stale; at t + 2.0 s stale, last values still there and marked not current | F-VLT-40 (b) |
+| | `test_late_connect_shows_state` | first datagram of a node is its `diagnostics` (latch with cause, not-armed reason, last 20 events) → all shown at once | F-VLT-40 (a) |
+| | `test_monitor_seq_gap_marks_incomplete` | `monitor_seq` 1, 2, 4 → node incomplete; 1 s later without a gap → complete; new session starting at 0 → no gap | D-19 |
+| | `test_mirror_gap_marks_incomplete` | Observation `frame_seq` 10, 11, 13 → sender incomplete, its Observations not given to the checker while incomplete | D-19 |
+| | `test_worst_pairwise_offset` | offsets −0.3 ms, +0.4 ms, one unsynced node at 5 ms → 0.7 ms, not flagged; −0.3, +0.8 → 1.1 ms, flagged | F-VLT-18 |
+| | `test_highlights_with_limits` | camera at 70 fps, offset 0.6 ms, reprojection 3 px, action high-water mark 5 ms → each flagged with its limit; good values not flagged | F-VLT-37, D-21 |
+| | `test_version_and_setup_mismatch` | two cameras with different `software_version`, then different `setup_revision` → both highlighted, naming the odd node | F-VLT-37 |
+| | `test_clock_step_highlighted` | health `clock.steps` 0 → 1 → node highlighted | F-VLT-37 |
+| | `test_incidents_in_view` | Observation with `t_sent − t_readout` = 6 ms → incident in the view's list with node, check, value, limit | F-VLT-39 (incident list), D-25 |
+| | `test_session_file_has_no_images` | status, image, mirror fed → session file holds status and mirror with arrival time, no `jpeg_b64`; no other file in the folder | NF-VLT-11, D-24 |
+| | `test_store_images_writes_jpeg` | `store_images` true → the image as a JPEG file | NF-VLT-11 |
+| | `test_http_page_and_events` | server on loopback with free ports: `GET /` → the dashboard page; a datagram sent to the UDP port → appears in the next `GET /events` server-sent event within 1 s | F-VLT-34, D-22 |
+| `monitor/plausibility.py` | `test_good_observation_no_incident` | an Observation from the §11.1 example → no incident | D-25 |
+| | `test_camera_stage_budgets` | `t_readout − t_exposure` 7 ms → `camera_input`; `t_sent − t_readout` 5 ms → `camera_action`, stage and transaction `T1`, limit from `wcet` | F-VLT-39, NF-VLT-18 |
+| | `test_timestamp_order_and_backwards` | `t_detected < t_readout` → `timestamp_order`; next Observation with an earlier `t_exposure_ns`, same session → `time_backwards`; a new session → none | D-25 |
+| | `test_clock_offset` | `clock_offset_ns` 0.6 ms with limit 0.5 → `clock_offset` | NF-VLT-24, F-VLT-18 |
+| | `test_frame_rate` | 70 Observations in 1 s of arrival time → one `frame_rate` incident, value 70, limit 80; 100 → none | F-VLT-43 |
+
+**Integration and manual checks**
+
+| Scenario | Path | Expected | Requirements |
+| --- | --- | --- | --- |
+| Camera node to monitor, automated | `CameraNode` (`SimFrameSource`) → real `MonitorLink` → `MonitorServer.feed` via loopback UDP | camera shown with status, health, image; Observations checked without incident; no gap | F-VLT-34, F-VLT-37, F-VLT-40 | 
+| Three sim cameras and the dashboard, by hand | three `camera_node --sim` processes and `monitor_server` on one PC, browser on `http://127.0.0.1:8080` | three cameras live, images with ball circle, offsets and pairwise offset, no highlight; stop one camera → stale within 2 s | F-VLT-34, F-VLT-37, F-VLT-40 |
+
+The automated camera scenario needs `numpy` + `opencv-python` like the other camera tests and is skipped without them.
+
+**Coverage (part 1)**
+
+| Requirement | Test(s) | Untested in part 1 — justification |
+| --- | --- | --- |
+| F-VLT-18 (display) | `test_worst_pairwise_offset` | control and galvo offsets: part 2 |
+| F-VLT-34 | server tests, HTTP test, manual check | mode, aiming error, hit rate, galvo status: control/galvo data, part 2 (S5/S6 views) |
+| F-VLT-37 | highlight, mismatch, clock-step tests | fault-injection acceptance: S8 with the real nodes |
+| F-VLT-38 | — | fused position, aim point and spot need `slot` and a laptop-side projection: part 2; part 1 draws only the camera's own detection |
+| F-VLT-39 | incident tests | statistics, windows, histogram, saved file: part 2 (ChainStats) |
+| F-VLT-40 | stale and late-connect tests | (c) local log: EventLog, already tested in S1 part 1 |
+| NF-VLT-11 | session-file tests | — |
+| NF-VLT-6, NF-VLT-7, NF-VLT-8 | node side tested in S1 part 1 | traffic and "laptop changes nothing" measurement: part 2 / S8 |
+| F-VLT-32, F-VLT-33 | — | SessionRecorder and dry runs belong to the control and galvo nodes: part 2 |
+
+"The monitor sends nothing to the nodes" (§11) has no test; the server never calls `sendto`, which is checked by review in the slice log.
+
 ## Slice log
 
 <!-- One block per slice, in order. Written after the slice, never before. -->
@@ -241,6 +309,36 @@ Tests live in `src/tests/camera/`; they need `numpy` and `opencv-python` (extra 
 - **Scripts / tools:** none.
 - **Commit:** see git log, `build(VLT): S2c Detector ball in front of markers — synthesized from 20-concept.v5.md@2` (after `concept(VLT): rev 5`).
 - **Minutes:** ≈ 30.
+
+### S7 part 1 — monitor against the camera side
+
+- **Traces to:** F-VLT-18 (display), F-VLT-23 (laptop input), F-VLT-34, F-VLT-37, F-VLT-39 (incident list only), F-VLT-40, F-VLT-43 (frame-rate check), NF-VLT-11, NF-VLT-18 and NF-VLT-24 (camera stages and clock offset as incidents) — each only in the part §13 *Monitor, S7 part 1* lists.
+- **Decisions by the user (2026-12-08):** S7 in two parts, part 1 now on branch `vlt/monitor` (option B); ports 5040 / `127.0.0.1:8080` (D-23); the interface additions go into a concept revision (document first, before the merge); the dashboard layout agreed on a clickable mockup (D-22): dark, tabs plus a top bar that is always visible, part-2 areas greyed out, sized for the monitoring laptop (1920 × 1200 panel with bar, gaps and borders).
+- **Red:** `src/tests/monitor/` — `test_plausibility.py` (5), `test_monitor_server.py` (14), `test_camera_to_monitor.py` (1, needs numpy + opencv); all failed on the missing `monitor` package. Two expectations of the plan were sharpened while writing the tests, not the code: `time_backwards` fires on an *earlier* exposure (an equal one is no fault), and a pause > 1 s restarts the frame-rate window (D-25 text updated). Two test expectations were wrong and were corrected: the camera sends `health` once per second of its sim clock (30 frames are 0.3 s → 110 frames), and the integration test read its socket only after the run, so the kernel buffer dropped the last datagrams; it now runs `serve_forever` in a thread like the laptop.
+- **Green:** `src/monitor/plausibility.py` (`PlausibilityChecker`, `Incident`, `WCET_MS`), `src/monitor/monitor_server.py` (`MonitorServer`: `feed`, `view`, `serve_forever`, `shutdown`, `close`, `flush`, CLI `main`), `src/monitor/dashboard/index.html` (one page, no external files, server-sent events every 250 ms); `src/pyproject.toml`: package `monitor`, script `vlt-monitor`, dashboard as package data.
+- **Refactor:** none beyond the first version.
+- **Tests:** 126 passed / 126 total — `.venv/bin/python -m unittest discover -s src -t src -p "test_*.py"` (Python 3.14, numpy 2.5.5, opencv-python 5.1.0 in `.venv` at the repository root); `src/tests/monitor` alone with the standard library: 20 tests, 19 run, 1 skipped (camera dependencies). Run three times in a row, green each time.
+- **Smoke run (by hand, 2026-12-08):** `monitor_server` on port 5040 and three `camera_node --sim` processes on one PC: all three cameras shown with status, health, image, diagnostics, mirrored Observation and CameraCalibration; no gap, nothing rejected; all three stale ≥ 2 s after they stopped; session file without images. Incidents: `timestamp_order` on every simulated frame (finding S7-1) and one `frame_rate` per camera while the three simulators start (below 80 fps in real time on one PC: correct).
+- **Review checks:** the server never calls `send`/`sendto` on its UDP socket (§11: sends nothing to the nodes); images reach the disk only with `store_images` (NF-VLT-11); HTTP is bound to loopback by default (D-23).
+- **Findings (not changed here):**
+  - **S7-1 — SimFrameSource delivers a frame before its readout time (camera team) — fixed 2026-12-08, see *S7-1 fix* below.** On the SimClock the frame comes back with `t_readout_ns` = exposure + ≈ 4.5 ms while the clock still stands at the exposure, so `CameraNode` stamps `t_detected_ns` and `t_sent_ns` before `t_readout_ns`. A real camera cannot do that. The monitor flags it correctly; the integration test excludes `timestamp_order` until the simulator advances the clock to the readout before returning the frame. Hardware simulator of the camera team (§11.8).
+  - Incident flood: with S7-1 a camera produces ≈ 100 incidents/s; the list keeps the newest 200. Grouping repeated incidents is a part-2 question, not decided here.
+- **Interface additions / drift to write into the concept** (concept v6, approved in principle by the user 2026-12-08, document first before the merge):
+  1. §11 MonitorServer: signature `MonitorServer(config, bind_udp, bind_http, session_dir, stale_after_s=2.0)` (D-26) and the methods `feed(data, t_arrival)`, `view(t_now)`, `shutdown()`, `close()`, `flush()`, properties `udp_address`, `http_address`, `session_file` (D-17); the incomplete rule of D-19; the session-file format of D-24.
+  2. §11 PlausibilityChecker: the part-1 checks and limits of D-25 (`WCET_MS` camera input 6 ms, camera action 4 ms; frame rate 80 fps); `Incident.t` is the node's shared-clock time of the message.
+  3. §11 module tree: `monitor/dashboard/index.html` (one page, D-22) and the port decision of D-23 (port-map.md: 5040 and 8080 no longer proposals).
+- **Scripts / tools:** `test_tooling.md` rev 7 (monitor server and dashboard row; runner row covers `src/tests/monitor/`).
+- **Commit:** see git log, `build(VLT): S7 part 1 monitor against the camera side — synthesized from 20-concept.v5.md@2`
+- **Minutes:** ≈ 75 including the mockup round (over the 45-min slice budget).
+
+### S7-1 fix — SimFrameSource delivers the frame at its readout time
+
+- **Traces to:** NF-VLT-22 (hardware simulator), F-VLT-39 (stage stamps the monitor checks)
+- **Decision by the user (2026-12-08):** fix the camera team's simulator here instead of handing it over.
+- **Red:** `tests/camera/test_camera_node_e2e.py::test_sim_stage_stamps_in_order_at_frame_rate` — 20 simulated frames: `t_exposure < t_readout ≤ t_detected ≤ t_sent`, exposures exactly 10 ms apart at 100 fps; failed with `t_detected` 4.5 ms before `t_readout`.
+- **Green:** `camera/sim_camera.py`: after rendering, the SimClock is advanced to the frame's readout (as on the sensor, the frame reaches the node when the readout is complete); the next frame's advance subtracts that lead, so the exposure cadence stays one frame period. The recorded-frame path is unchanged (its clock does not advance at all — the known replay hang, still open). `tests/monitor/test_camera_to_monitor.py` asserts no incident at all again.
+- **Tests:** 127 passed / 127 total — same runner (three runs). Live demo (three `--sim` cameras + `monitor_server`): no incident, 100 fps each.
+- **Commit:** see git log, `build(VLT): S7-1 SimFrameSource frame at its readout time — synthesized from 20-concept.v5.md@2`
 
 ## 14. Synthesis Gap Analysis
 

@@ -1,0 +1,347 @@
+"""Monitoring laptop: receive pushes, keep the latest per node, flag stale nodes, serve the dashboard.
+
+MonitorServer (§11, F-VLT-18/34/37/40, NF-VLT-11; S7 part 1, D-17 … D-26). It receives
+MonitorMessages and the mirror stream on one UDP port and decodes them by `type` (D-13). It keeps
+the newest payload per node and kind, flags a node stale after 2 s without data, marks gaps in its
+own input as "monitor data incomplete" (D-19), runs PlausibilityChecker on the rest, highlights
+values outside their limits (D-21), and writes a session file without images (D-24). The
+dashboard gets the whole view as a server-sent event every 250 ms (D-22). Arrival times are the
+laptop's monotonic clock (D-18). Nothing is ever sent to the nodes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import socket
+import threading
+import time
+from collections import Counter, deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from common.config import Config
+from common.messages import NODES, CameraCalibration, GalvoStatus, MessageCodec, MonitorMessage, Observation, \
+    Rejected, Target
+from monitor.plausibility import MIN_FRAME_RATE, WCET_MS, PlausibilityChecker
+
+_S = 1_000_000_000
+_INCOMPLETE_NS = _S                      # D-19: incomplete for 1 s after the last gap
+_UINT32 = 0xFFFFFFFF
+_EVENT_PERIOD_S = 0.25                   # D-22
+_INCIDENTS_MAX = 200
+_DASHBOARD = Path(__file__).resolve().parent / "dashboard" / "index.html"
+
+
+def _node_of(msg: object) -> str:
+    if isinstance(msg, MonitorMessage):
+        return msg.node
+    if isinstance(msg, (Observation, CameraCalibration)):
+        return f"camera{msg.camera_id}"
+    return "control" if isinstance(msg, Target) else "galvo"
+
+
+def _seq_of(msg: object) -> int | None:
+    if isinstance(msg, MonitorMessage):
+        return msg.monitor_seq
+    if isinstance(msg, Observation):
+        return msg.frame_seq
+    if isinstance(msg, (Target, GalvoStatus)):
+        return msg.seq
+    return None                          # CameraCalibration has no sequence number
+
+
+class MonitorServer:
+    def __init__(self, config: Config, bind_udp: tuple[str, int], bind_http: tuple[str, int],
+                 session_dir: Path = Path("monitor_sessions"), stale_after_s: float = 2.0) -> None:
+        self._stale_ns = int(stale_after_s * _S)
+        self._offset_limit_ms = config.get("clock_sync_limit_ms")
+        self._pose_limit_px = config.get("pose_check_max_error_px")
+        self._store_images = config.get("store_images")
+        self._codec = MessageCodec()
+        self._checker = PlausibilityChecker(config, WCET_MS)
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._nodes: dict[str, dict[str, Any]] = {
+            n: {"last_ns": None, "session_id": None, "latest": {}, "mirror": {}, "first_clock": None}
+            for n in sorted(NODES)}
+        self._seqs: dict[tuple[str, str], tuple[str, int]] = {}      # (node, stream) → (session, last seq)
+        self._incomplete_until: dict[str, int] = {}
+        self._incidents: deque[dict[str, Any]] = deque(maxlen=_INCIDENTS_MAX)
+        self._rejected: Counter[str] = Counter()
+
+        session_dir.mkdir(parents=True, exist_ok=True)
+        stem = time.strftime("%Y%m%d-%H%M%S")
+        path, n = session_dir / f"{stem}.jsonl", 1
+        while path.exists():
+            n += 1
+            path = session_dir / f"{stem}-{n}.jsonl"
+        self.session_file = path
+        self._file = path.open("x", encoding="utf-8")
+
+        self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._udp.bind(bind_udp)
+        self._udp.settimeout(0.2)
+        self._httpd = ThreadingHTTPServer(bind_http, self._handler())
+        self._httpd.daemon_threads = True
+        self._serving = False
+
+    @property
+    def udp_address(self) -> tuple[str, int]:
+        return self._udp.getsockname()
+
+    @property
+    def http_address(self) -> tuple[str, int]:
+        return self._httpd.server_address[:2]
+
+    # --- input --------------------------------------------------------------------------------
+    def feed(self, data: bytes, t_arrival: int) -> None:
+        """One datagram as received at laptop monotonic time `t_arrival` (D-17)."""
+        msg = self._codec.decode(data)
+        with self._lock:
+            if isinstance(msg, Rejected):
+                self._rejected[msg.reason] += 1
+                self._write({"t_arrival_ns": t_arrival, "rejected": msg.reason})
+                return
+            raw = json.loads(data)
+            node = _node_of(msg)
+            state = self._nodes[node]
+            state["last_ns"] = t_arrival
+            if state["session_id"] != msg.session_id:
+                state["session_id"] = msg.session_id
+                state["first_clock"] = None
+            self._track_seq(node, msg, t_arrival)
+
+            if isinstance(msg, MonitorMessage):
+                state["latest"][msg.kind] = msg.payload
+                if msg.kind == "health" and state["first_clock"] is None:
+                    clock = msg.payload.get("clock", {})
+                    state["first_clock"] = (clock.get("steps"), clock.get("stopped"))
+                if msg.kind == "image":
+                    if self._store_images:
+                        self._store_image(node, msg.payload)
+                    return                                     # NF-VLT-11: never in the session file
+            else:
+                state["mirror"][msg.type] = raw
+            self._write({"t_arrival_ns": t_arrival, "datagram": raw})
+
+            if t_arrival >= self._incomplete_until.get(node, 0):
+                for inc in self._checker.feed(node, msg, t_arrival):
+                    entry = {**inc._asdict(), "seqs": list(inc.seqs), "t_arrival_ns": t_arrival}
+                    self._incidents.appendleft(entry)
+                    self._write({"t_arrival_ns": t_arrival, "incident": entry})
+
+    def _track_seq(self, node: str, msg: object, t_arrival: int) -> None:
+        seq = _seq_of(msg)
+        if seq is None:
+            return
+        key = (node, "monitor" if isinstance(msg, MonitorMessage) else msg.type)
+        last = self._seqs.get(key)
+        if last is None or last[0] != msg.session_id:
+            self._seqs[key] = (msg.session_id, seq)            # a new session is no gap
+            return
+        diff = (seq - last[1]) & _UINT32
+        if 0 < diff <= _UINT32 // 2:                           # newer; older and duplicates are ignored
+            if diff > 1:
+                self._incomplete_until[node] = t_arrival + _INCOMPLETE_NS
+            self._seqs[key] = (msg.session_id, seq)
+
+    def _store_image(self, node: str, payload: dict[str, Any]) -> None:
+        try:
+            jpeg = base64.b64decode(payload.get("jpeg_b64", ""), validate=True)
+        except ValueError:
+            return
+        name = f"{self.session_file.stem}-{node}-{payload.get('frame_seq')}.jpg"
+        (self.session_file.parent / name).write_bytes(jpeg)
+
+    def _write(self, line: dict[str, Any]) -> None:
+        self._file.write(json.dumps(line, separators=(",", ":")) + "\n")
+
+    def flush(self) -> None:
+        with self._lock:
+            self._file.flush()
+
+    # --- output -------------------------------------------------------------------------------
+    def view(self, t_now: int) -> dict[str, Any]:
+        """Everything the dashboard shows, as plain JSON data (D-17)."""
+        with self._lock:
+            nodes = {}
+            for name, s in self._nodes.items():
+                seen = s["last_ns"] is not None
+                age_s = (t_now - s["last_ns"]) / _S if seen else None
+                nodes[name] = {
+                    "seen": seen,
+                    "stale": seen and t_now - s["last_ns"] >= self._stale_ns,
+                    "age_s": age_s,
+                    "incomplete": t_now < self._incomplete_until.get(name, 0),
+                    "session_id": s["session_id"],
+                    "latest": dict(s["latest"]),
+                    "mirror": dict(s["mirror"]),
+                    "highlights": self._own_highlights(s),
+                }
+            self._mismatch(nodes, "software_version")
+            self._mismatch(nodes, "setup_revision")
+            return {
+                "nodes": nodes,
+                "clock": self._worst_offset(nodes),
+                "incidents": list(self._incidents),
+                "rejected": dict(self._rejected),
+                "limits": {"frame_rate_fps": MIN_FRAME_RATE, "clock_offset_ms": self._offset_limit_ms,
+                           "pi_ms": 2 * self._offset_limit_ms, "reprojection_px": self._pose_limit_px,
+                           "camera_action_hwm_ms": WCET_MS["T1"]["camera_action"]},
+                "session_file": self.session_file.name,
+            }
+
+    @staticmethod
+    def _clock_of(latest: dict[str, Any]) -> tuple[bool, float] | None:
+        """(synced, offset ms) from the newest status, else from health."""
+        if "status" in latest and "clock_offset_ns" in latest["status"]:
+            s = latest["status"]
+            return bool(s.get("synced")), int(s["clock_offset_ns"]) / 1e6
+        clock = latest.get("health", {}).get("clock")
+        if clock and "offset_ns" in clock:
+            return bool(clock.get("synced")), int(clock["offset_ns"]) / 1e6
+        return None
+
+    def _own_highlights(self, s: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        hl: dict[str, dict[str, Any]] = {}
+        status, health = s["latest"].get("status", {}), s["latest"].get("health", {})
+
+        def check(field: str, value: Any, limit: Any, bad: bool) -> None:
+            if bad:
+                hl[field] = {"value": value, "limit": limit}
+
+        if "frame_rate_fps" in status:
+            check("frame_rate_fps", status["frame_rate_fps"], MIN_FRAME_RATE,
+                  status["frame_rate_fps"] < MIN_FRAME_RATE)
+        if "reprojection_px" in status:
+            check("reprojection_px", status["reprojection_px"], self._pose_limit_px,
+                  status["reprojection_px"] > self._pose_limit_px)
+        clock = self._clock_of(s["latest"])
+        if clock is not None:
+            synced, offset_ms = clock
+            check("synced", synced, True, not synced)
+            check("clock_offset_ms", abs(offset_ms), self._offset_limit_ms, abs(offset_ms) > self._offset_limit_ms)
+        hwm = health.get("loops", {}).get("camera_action", {}).get("wcet_hwm_ms")
+        if hwm is not None:
+            limit = WCET_MS["T1"]["camera_action"]
+            check("camera_action_hwm_ms", hwm, limit, hwm > limit)
+        if s["first_clock"] is not None and "clock" in health:
+            steps0, stopped0 = s["first_clock"]
+            check("clock_steps", health["clock"].get("steps"), steps0, health["clock"].get("steps") != steps0)
+            check("clock_stopped", health["clock"].get("stopped"), stopped0,
+                  health["clock"].get("stopped") != stopped0)
+        return hl
+
+    @staticmethod
+    def _mismatch(nodes: dict[str, dict[str, Any]], field: str) -> None:
+        values = {n: v["latest"]["health"][field] for n, v in nodes.items()
+                  if not v["stale"] and field in v["latest"].get("health", {})}
+        if len(set(values.values())) < 2:
+            return
+        majority = Counter(values.values()).most_common(1)[0][0]
+        for n, value in values.items():
+            if value != majority:
+                nodes[n]["highlights"][field] = {"value": value, "limit": majority}
+
+    def _worst_offset(self, nodes: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        offsets = []
+        for v in nodes.values():
+            clock = self._clock_of(v["latest"]) if v["seen"] and not v["stale"] else None
+            if clock is not None and clock[0]:
+                offsets.append(clock[1])
+        worst = max(offsets) - min(offsets) if len(offsets) > 1 else None
+        pi_ms = 2 * self._offset_limit_ms
+        return {"worst_offset_ms": worst, "pi_ms": pi_ms, "flag": worst is not None and worst > pi_ms}
+
+    # --- serving ------------------------------------------------------------------------------
+    def _handler(self) -> type[BaseHTTPRequestHandler]:
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:                       # noqa: N802 (http.server API)
+                if self.path == "/":
+                    body = _DASHBOARD.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path == "/events":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    try:
+                        while not server._stop.is_set():
+                            data = json.dumps(server.view(time.monotonic_ns()), separators=(",", ":"))
+                            self.wfile.write(f"data: {data}\n\n".encode())
+                            self.wfile.flush()
+                            server._stop.wait(_EVENT_PERIOD_S)
+                    except OSError:                         # browser closed the stream
+                        pass
+                else:
+                    self.send_error(404)
+
+            def log_message(self, format: str, *args: Any) -> None:     # quiet
+                pass
+
+        return Handler
+
+    def serve_forever(self) -> None:
+        """Receive datagrams and serve the dashboard until shutdown()."""
+        self._serving = True
+        http_thread = threading.Thread(target=self._httpd.serve_forever, name="vlt-monitor-http", daemon=True)
+        http_thread.start()
+        try:
+            while not self._stop.is_set():
+                try:
+                    data = self._udp.recv(65535)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                self.feed(data, time.monotonic_ns())
+        finally:
+            self._httpd.shutdown()
+            http_thread.join(2)
+            self._serving = False
+
+    def shutdown(self) -> None:
+        self._stop.set()
+
+    def close(self) -> None:
+        self.shutdown()
+        self._httpd.server_close()
+        self._udp.close()
+        with self._lock:
+            self._file.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    base = Path(__file__).resolve().parent.parent / "config"
+    parser = argparse.ArgumentParser(description="VLT monitoring laptop: MonitorServer and dashboard")
+    parser.add_argument("--config", type=Path, default=base / "config.toml")
+    parser.add_argument("--http", default="127.0.0.1:8080", help="dashboard address (D-23: local browser only)")
+    parser.add_argument("--session-dir", type=Path, default=Path("monitor_sessions"))
+    args = parser.parse_args(argv)
+    config = Config.load(args.config, "control")                    # D-26: shared keys only
+    if config.get("monitor_host") is None:
+        parser.error("the configuration has no monitor_host")
+    _, udp_port = config.get("monitor_host")
+    http_host, _, http_port = args.http.rpartition(":")
+    server = MonitorServer(config, ("0.0.0.0", udp_port), (http_host, int(http_port)), session_dir=args.session_dir)
+    print(f"monitor: UDP {udp_port}, dashboard http://{args.http}/, session file {server.session_file}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

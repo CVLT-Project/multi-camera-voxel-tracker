@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 53
+revision: 57
 created: 2026-11-02T15:27
-updated: 2026-12-05T18:00
+updated: 2026-12-08T13:45
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -29,15 +29,15 @@ register: —
 
 | Code | Title | Path | Field of application | Concept version | Status |
 | --- | --- | --- | --- | --- | --- |
-| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.4 | in_progress |
+| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.6 | in_progress |
 
 ## Feature VLT — Voxel Camera with Laser Tracking
 
 | Stage | Skill | File | Status | Current revision | Started | Finished | Minutes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
-| 2 | concept | VLT/20-concept.v5.md (v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
-| 3 | synthesis | VLT/30-synthesis.md | in_progress | 5 | 2026-12-05T10:03 | | |
+| 2 | concept | VLT/20-concept.v6.md (v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
+| 3 | synthesis | VLT/30-synthesis.md | in_progress | 7 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
 ### Gates VLT
@@ -120,6 +120,12 @@ register: —
 | 2026-12-05 17:10 | VLT | synthesis | redo (v4 sync) | synthesis rev 4 cites `20-concept.v4.md@2`: OQ-19 keys `calibration_timeout_s`, `calibration_max_reprojection_px`, `calibration_announce_period_ms` in `common/config.py` (reprojection limit hashed into `setup_revision`, the other two operational); camera node reads them; 105/105 tests green. Stale cleared |
 | 2026-12-05 17:50 | VLT | concept | redo (draft) | ADR-VLT-028 (Detector: ball in front of markers) ported from the camera team's unmerged work on the former `Camera_Node/` layout (`vlt/camera-synthesis`, ebd5a2a/70cd0d6). Concept v5 (version 0.5, rev 1, `status: in_progress`) drafted from v4@2: Detector module spec (responsibility, traces, `set_marker_regions`) and the MarkerMap responsibility line only; no requirement text changed, no ID renumbered. ADR-VLT-028 added as *proposed*. Code ported alongside (synthesis rev 5, block *S2c*), 106/106 tests green; `--sim` 100 frames: ball found on camera 0/1/2 in 98/100/92 (before 17/100/94). Current concept stays v4@2 until the sponsor accepts v5; nothing committed (RULES §6: concept committed on acceptance, before the code) |
 | 2026-12-05 18:00 | VLT | concept | accepted | the sponsor accepted v5 (chat, relayed by the camera team's review session). `VLT/20-concept.v5.md` rev 2, status done, current concept version 0.5; ADR-VLT-028 accepted. Concept committed first (`concept(VLT): rev 5`), then the S2c code (synthesis rev 5 cites `20-concept.v5.md@2`). OQ-18 and A-9 stay open |
+| 2026-12-08 10:00 | VLT | synthesis | user decision | the monitor (S7) is built now in two parts, on branch `vlt/monitor`: part 1 against the camera side (MonitorServer, dashboard, stale flag, input gap check, session file, single-camera plausibility checks); part 2 after the rest of S1 (control node). Ports 5040 and `127.0.0.1:8080` confirmed; interface additions approved for a concept revision before the merge |
+| 2026-12-08 11:30 | VLT | synthesis | user decision | dashboard layout agreed on a clickable mockup: dark theme, tabs (Live, Health, Incidents & events, Chain statistics) under a top bar that is always visible, areas that need the control or galvo node greyed out until part 2, sized for the monitoring laptop's 1920 × 1200 panel (D-22) |
+| 2026-12-08 12:45 | VLT | synthesis | slice done | S7 part 1: `src/monitor/` (MonitorServer, PlausibilityChecker, dashboard), 126/126 tests green (synthesis rev 6). Finding S7-1 for the camera team: SimFrameSource returns a frame before its readout time, so every simulated Observation has `t_detected < t_readout`. Concept v6 (monitor interface additions, D-17 … D-26) to be drafted before the merge |
+| 2026-12-08 13:10 | VLT | synthesis | user decision | finding S7-1 fixed here instead of handing it to the camera team: SimFrameSource advances the SimClock to the frame's readout before returning it; 127/127 tests green, the monitor integration test accepts no incident again (synthesis rev 7) |
+| 2026-12-08 13:30 | VLT | concept | redo (draft) | concept v6 (version 0.6, rev 1, `status: in_progress`) drafted from v5@2 and synthesis rev 7: MonitorServer interface and rules (D-17 … D-26), PlausibilityChecker single-camera checks, ports 5040 / `127.0.0.1:8080` settled (also in `port-map.md`), SimFrameSource delivers each frame at its readout time (S7-1). No requirement text changed, no ID renumbered. Current concept stays v5@2 until the sponsor accepts v6; nothing committed (RULES §6) |
+| 2026-12-08 13:45 | VLT | concept | accepted | the sponsor accepted v6 (chat). `VLT/20-concept.v6.md` rev 2, status done, current concept version 0.6; `port-map.md` ports settled. The code on `vlt/monitor` (synthesis rev 7) already follows v6, so synthesis is not stale. As with S1 part 1, the S7 part 1 code was committed before this concept version; both are on the branch before the merge. OQ-18 and A-9 stay open |
 
 ## Open items for the Director
 
@@ -127,6 +133,8 @@ register: —
 - ~~Concept revision needed before the S1 merge~~ — done: `VLT/20-concept.v3.md` accepted 2026-12-05. The v3 port and message items were approved by all three teams on 2026-12-05.
 - Concept v4 accepted 2026-12-05 (version 0.4); synthesis synced to v4 (rev 4, OQ-19 keys in `Config`). Concept v5 accepted 2026-12-05 (current, version 0.5: ADR-VLT-028 Detector in front of markers); code synced in synthesis rev 5 (S2c). Still open: A-9 (camera second mark, options a/b/c, before the NF-VLT-5 measurement) and OQ-18 (moved-camera calibration revocation, before S2; for v5).
 - Tracked open items from Gate 2: A-5 / R-1 (camera mode: field of view vs. ≥ 80 fps, bench check in S2 — S2 accepted only with it) and A-6 / R-2 (Python timing, bench checks in S2 and S3). A failure leads to a change request (NF-VLT-18, layout or compiled kernel).
+- S7 part 1 done on branch `vlt/monitor` (2026-12-08). Concept v6 with the monitor interface additions accepted 2026-12-08; the branch is ready for a pull request. Part 2 (overlays of the fused position, chain statistics, cross-node checks, SessionRecorder, replay acceptance) follows the rest of S1.
+- Finding S7-1 fixed 2026-12-08 in `camera/sim_camera.py` (camera team module, changed on the user's decision): tell the camera team.
 - Name the owner of `deploy/` (node image and setup scripts; NF-VLT-13, NF-VLT-28) before S8.
 - A-4: camera Observation schema now includes the approved stage stamps (M4 reporting, 2026-12-01); camera timing profile and reference bench plan are aligned too. Target/GalvoStatus schema alignment remains open before S1; runtime camera contract/adoption tests remain to be implemented.
 - M4 camera-team delivery is one CameraNode-type PDF covering all camera instances, separate from synthesis progress. Camera team owns its camera provision recipe and release/wiring qualification; shared `deploy/` ownership and physical target results are not resolved by producing the report.

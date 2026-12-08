@@ -67,6 +67,7 @@ class SimFrameSource:
         self._started = False
         self._seq = 0
         self._last_read_mono_ns: int | None = None
+        self._readout_lead_ns = 0          # clock already advanced to the last frame's readout (S7-1)
         self._recorded_frames = scenario.recorded_frames(self.camera_id) if hasattr(scenario, "recorded_frames") else []
         self._recorded_idx = 0
         self._base_background: np.ndarray | None = None
@@ -252,7 +253,9 @@ class SimFrameSource:
             self._seq = (self._seq + skipped) & 0xFFFFFFFF
         else:
             if hasattr(self._clock, "advance"):
-                self._clock.advance(self._frame_period_ns)  # type: ignore[attr-defined]
+                # next exposure one frame period after the last; part of it passed up to the readout
+                self._clock.advance(max(0, self._frame_period_ns - self._readout_lead_ns))  # type: ignore[attr-defined]
+        self._readout_lead_ns = 0
         self._last_read_mono_ns = self._clock.mono()
 
         seq = self._seq
@@ -266,6 +269,10 @@ class SimFrameSource:
         t_exp = self._clock.now()
         t_ro = t_exp + (self._row_time_ns * self.height) // 2
         img = self.render_at(t_exp)
+        if hasattr(self._clock, "advance"):
+            # as on the sensor: the frame reaches the node when its readout is complete (finding S7-1)
+            self._readout_lead_ns = t_ro - t_exp
+            self._clock.advance(self._readout_lead_ns)  # type: ignore[attr-defined]
         self._last_image = img
         return Frame(
             seq=seq,
