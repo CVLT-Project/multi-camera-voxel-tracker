@@ -2,9 +2,9 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 6
+revision: 7
 created: 2026-12-05T10:03
-updated: 2026-12-08T12:45
+updated: 2026-12-08T13:10
 input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
 feature: VLT
 git: yes
@@ -321,7 +321,7 @@ The automated camera scenario needs `numpy` + `opencv-python` like the other cam
 - **Smoke run (by hand, 2026-12-08):** `monitor_server` on port 5040 and three `camera_node --sim` processes on one PC: all three cameras shown with status, health, image, diagnostics, mirrored Observation and CameraCalibration; no gap, nothing rejected; all three stale ≥ 2 s after they stopped; session file without images. Incidents: `timestamp_order` on every simulated frame (finding S7-1) and one `frame_rate` per camera while the three simulators start (below 80 fps in real time on one PC: correct).
 - **Review checks:** the server never calls `send`/`sendto` on its UDP socket (§11: sends nothing to the nodes); images reach the disk only with `store_images` (NF-VLT-11); HTTP is bound to loopback by default (D-23).
 - **Findings (not changed here):**
-  - **S7-1 — SimFrameSource delivers a frame before its readout time (camera team).** On the SimClock the frame comes back with `t_readout_ns` = exposure + ≈ 4.5 ms while the clock still stands at the exposure, so `CameraNode` stamps `t_detected_ns` and `t_sent_ns` before `t_readout_ns`. A real camera cannot do that. The monitor flags it correctly; the integration test excludes `timestamp_order` until the simulator advances the clock to the readout before returning the frame. Hardware simulator of the camera team (§11.8).
+  - **S7-1 — SimFrameSource delivers a frame before its readout time (camera team) — fixed 2026-12-08, see *S7-1 fix* below.** On the SimClock the frame comes back with `t_readout_ns` = exposure + ≈ 4.5 ms while the clock still stands at the exposure, so `CameraNode` stamps `t_detected_ns` and `t_sent_ns` before `t_readout_ns`. A real camera cannot do that. The monitor flags it correctly; the integration test excludes `timestamp_order` until the simulator advances the clock to the readout before returning the frame. Hardware simulator of the camera team (§11.8).
   - Incident flood: with S7-1 a camera produces ≈ 100 incidents/s; the list keeps the newest 200. Grouping repeated incidents is a part-2 question, not decided here.
 - **Interface additions / drift to write into the concept** (concept v6, approved in principle by the user 2026-12-08, document first before the merge):
   1. §11 MonitorServer: signature `MonitorServer(config, bind_udp, bind_http, session_dir, stale_after_s=2.0)` (D-26) and the methods `feed(data, t_arrival)`, `view(t_now)`, `shutdown()`, `close()`, `flush()`, properties `udp_address`, `http_address`, `session_file` (D-17); the incomplete rule of D-19; the session-file format of D-24.
@@ -330,6 +330,15 @@ The automated camera scenario needs `numpy` + `opencv-python` like the other cam
 - **Scripts / tools:** `test_tooling.md` rev 7 (monitor server and dashboard row; runner row covers `src/tests/monitor/`).
 - **Commit:** see git log, `build(VLT): S7 part 1 monitor against the camera side — synthesized from 20-concept.v5.md@2`
 - **Minutes:** ≈ 75 including the mockup round (over the 45-min slice budget).
+
+### S7-1 fix — SimFrameSource delivers the frame at its readout time
+
+- **Traces to:** NF-VLT-22 (hardware simulator), F-VLT-39 (stage stamps the monitor checks)
+- **Decision by the user (2026-12-08):** fix the camera team's simulator here instead of handing it over.
+- **Red:** `tests/camera/test_camera_node_e2e.py::test_sim_stage_stamps_in_order_at_frame_rate` — 20 simulated frames: `t_exposure < t_readout ≤ t_detected ≤ t_sent`, exposures exactly 10 ms apart at 100 fps; failed with `t_detected` 4.5 ms before `t_readout`.
+- **Green:** `camera/sim_camera.py`: after rendering, the SimClock is advanced to the frame's readout (as on the sensor, the frame reaches the node when the readout is complete); the next frame's advance subtracts that lead, so the exposure cadence stays one frame period. The recorded-frame path is unchanged (its clock does not advance at all — the known replay hang, still open). `tests/monitor/test_camera_to_monitor.py` asserts no incident at all again.
+- **Tests:** 127 passed / 127 total — same runner (three runs). Live demo (three `--sim` cameras + `monitor_server`): no incident, 100 fps each.
+- **Commit:** see git log, `build(VLT): S7-1 SimFrameSource frame at its readout time — synthesized from 20-concept.v5.md@2`
 
 ## 14. Synthesis Gap Analysis
 

@@ -66,11 +66,7 @@ class CameraToMonitorTest(unittest.TestCase):
                 self.assertFalse(cam["stale"])
                 self.assertFalse(cam["incomplete"])
                 self.assertEqual(view["rejected"], {})
-                # Finding S7-1 (slice log): SimFrameSource returns a frame before its t_readout_ns on the
-                # SimClock, so every simulated Observation has t_detected < t_readout. Excluded here until
-                # the camera team fixes the simulator; every other check must stay quiet.
-                checks = {i["check"] for i in view["incidents"] if i["node"] == "camera0"}
-                self.assertEqual(checks - {"timestamp_order"}, set())
+                self.assertEqual([i for i in view["incidents"] if i["node"] == "camera0"], [])
             finally:
                 mon.close()
                 log.close()

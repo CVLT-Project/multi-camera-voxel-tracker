@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 54
+revision: 55
 created: 2026-11-02T15:27
-updated: 2026-12-08T12:45
+updated: 2026-12-08T13:10
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -37,7 +37,7 @@ register: —
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
 | 2 | concept | VLT/20-concept.v5.md (v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
-| 3 | synthesis | VLT/30-synthesis.md | in_progress | 6 | 2026-12-05T10:03 | | |
+| 3 | synthesis | VLT/30-synthesis.md | in_progress | 7 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
 ### Gates VLT
@@ -123,6 +123,7 @@ register: —
 | 2026-12-08 10:00 | VLT | synthesis | user decision | the monitor (S7) is built now in two parts, on branch `vlt/monitor`: part 1 against the camera side (MonitorServer, dashboard, stale flag, input gap check, session file, single-camera plausibility checks); part 2 after the rest of S1 (control node). Ports 5040 and `127.0.0.1:8080` confirmed; interface additions approved for a concept revision before the merge |
 | 2026-12-08 11:30 | VLT | synthesis | user decision | dashboard layout agreed on a clickable mockup: dark theme, tabs (Live, Health, Incidents & events, Chain statistics) under a top bar that is always visible, areas that need the control or galvo node greyed out until part 2, sized for the monitoring laptop's 1920 × 1200 panel (D-22) |
 | 2026-12-08 12:45 | VLT | synthesis | slice done | S7 part 1: `src/monitor/` (MonitorServer, PlausibilityChecker, dashboard), 126/126 tests green (synthesis rev 6). Finding S7-1 for the camera team: SimFrameSource returns a frame before its readout time, so every simulated Observation has `t_detected < t_readout`. Concept v6 (monitor interface additions, D-17 … D-26) to be drafted before the merge |
+| 2026-12-08 13:10 | VLT | synthesis | user decision | finding S7-1 fixed here instead of handing it to the camera team: SimFrameSource advances the SimClock to the frame's readout before returning it; 127/127 tests green, the monitor integration test accepts no incident again (synthesis rev 7) |
 
 ## Open items for the Director
 
@@ -131,7 +132,7 @@ register: —
 - Concept v4 accepted 2026-12-05 (version 0.4); synthesis synced to v4 (rev 4, OQ-19 keys in `Config`). Concept v5 accepted 2026-12-05 (current, version 0.5: ADR-VLT-028 Detector in front of markers); code synced in synthesis rev 5 (S2c). Still open: A-9 (camera second mark, options a/b/c, before the NF-VLT-5 measurement) and OQ-18 (moved-camera calibration revocation, before S2; for v5).
 - Tracked open items from Gate 2: A-5 / R-1 (camera mode: field of view vs. ≥ 80 fps, bench check in S2 — S2 accepted only with it) and A-6 / R-2 (Python timing, bench checks in S2 and S3). A failure leads to a change request (NF-VLT-18, layout or compiled kernel).
 - S7 part 1 done on branch `vlt/monitor` (2026-12-08). Before the merge: concept v6 with the monitor interface additions (synthesis slice log *S7 part 1*), accepted by the sponsor. Part 2 (overlays of the fused position, chain statistics, cross-node checks, SessionRecorder, replay acceptance) follows the rest of S1.
-- Finding S7-1 (camera team): SimFrameSource returns a frame before its `t_readout_ns` on the SimClock; the monitor integration test excludes `timestamp_order` until it is fixed.
+- Finding S7-1 fixed 2026-12-08 in `camera/sim_camera.py` (camera team module, changed on the user's decision): tell the camera team.
 - Name the owner of `deploy/` (node image and setup scripts; NF-VLT-13, NF-VLT-28) before S8.
 - A-4: camera Observation schema now includes the approved stage stamps (M4 reporting, 2026-12-01); camera timing profile and reference bench plan are aligned too. Target/GalvoStatus schema alignment remains open before S1; runtime camera contract/adoption tests remain to be implemented.
 - M4 camera-team delivery is one CameraNode-type PDF covering all camera instances, separate from synthesis progress. Camera team owns its camera provision recipe and release/wiring qualification; shared `deploy/` ownership and physical target results are not resolved by producing the report.

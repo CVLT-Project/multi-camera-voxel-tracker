@@ -219,6 +219,31 @@ class CameraNodeE2ETests(unittest.TestCase):
                 cam_tx.close()
                 ctrl.close()
 
+    def test_sim_stage_stamps_in_order_at_frame_rate(self) -> None:
+        """Finding S7-1: a simulated frame is delivered at its readout time, never before (as on the
+        sensor), so exposure <= readout <= detected <= sent; exposures stay one frame period apart."""
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = SimClock()
+            scenario = Scenario.swing(release_mm=130.0, duration_s=4.0, seed=5, t0_ns=clock.now(), setup_revision=self.setup.revision)
+            ctrl = ControlPorts()
+            cam_tx = ctrl.sender()
+            log = EventLog(Path(tmp) / "events.jsonl", clock, max_mb=50)
+            node = self.make_node(clock, self.sim_source(scenario, 0, clock), cam_tx, log, RecordingMonitor(), 0)
+            try:
+                self.assertIsNotNone(node.start_and_calibrate())
+                obs = [node.step_once() for _ in range(20)]
+                for o in obs:
+                    self.assertLessEqual(o.t_exposure_ns, o.t_readout_ns)
+                    self.assertLess(o.t_exposure_ns, o.t_readout_ns)
+                    self.assertLessEqual(o.t_readout_ns, o.t_detected_ns)
+                    self.assertLessEqual(o.t_detected_ns, o.t_sent_ns)
+                periods = {b.t_exposure_ns - a.t_exposure_ns for a, b in zip(obs, obs[1:])}
+                self.assertEqual(periods, {10_000_000})
+            finally:
+                log.close()
+                cam_tx.close()
+                ctrl.close()
+
     def test_status_messages_seq_wrap_and_skipping_cn_l7_l13_l14(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             clock = SimClock()
