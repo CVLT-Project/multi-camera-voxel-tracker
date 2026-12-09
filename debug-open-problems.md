@@ -1,0 +1,92 @@
+# Camera node: open problems from the hardware debug session (2026-12-09)
+
+Test setup: one Raspberry Pi 3 with an IMX219 camera (VLT-CAM-1, 640×480), the 400 mm marker cube with 12 hand-placed ArUco markers, and the monitor on a laptop over WLAN.
+
+This branch (`debug/camera-exposure-gain`) was made **outside the build workflow** in `planning/`. Its code changes and the solutions below are proposals. Anything adopted has to go through the concept, ADRs and build workflow, not be merged as is.
+
+Status: **fixed in branch** = code is on this branch (not pushed, not reviewed) · **open** = no change made.
+
+## 1. Calibration misses the 0.5 px limit (open)
+
+- **Observed:** all 12 markers are detected, but the reprojection RMS stays at 1.29–1.31 px against the 0.5 px limit (`calibration_max_reprojection_px`), so the node never calibrates. Debug runs used a launcher that raises the limit to 3 px (the config validator caps it at 0.5).
+- **Cause:** the markers were placed by hand and are 1–4 mm away from their coordinates in the marker map. Camera motion added to this at first (2.4 px jitter) until the camera was re-mounted.
+- **Possible solutions:**
+  1. Print each side's markers on one A3 sheet with exact positions. The PDF and the matching marker map exist already (`markers_400mm_a3.pdf`, `marker_map_400mm_a3.json`, 400 × 280 mm area per side). Then mount the sheets and deploy the map.
+  2. Measure the placed markers once (e.g. from several calibrated views) and write the measured positions into the marker map.
+  3. If 1 and 2 still don't reach 0.5 px, review the limit in the concept, based on what it means for 3D accuracy.
+
+## 2. Pose check reports a moved camera too easily (open)
+
+- **Observed:** a false `camera_moved` at a median corner error of 2.09 px against the 2.0 px limit (`pose_check_max_error_px`). The real drift was 3.5 px/min at first, and about 1 px/min after the camera was re-mounted.
+- **Cause:** the remaining calibration error (problem 1) plus slow mechanical creep of the mount leave little margin below 2.0 px.
+- **Possible solutions:**
+  1. Fix problem 1 first. A lower calibration residual leaves more margin.
+  2. Mount the camera rigidly (the drift is mechanical).
+  3. Require the limit to be exceeded over several consecutive checks before revoking the calibration.
+
+## 3. No recalibration after a move until restart (open, spec question)
+
+- **Observed:** after `camera_moved` the node stays uncalibrated until it is restarted, even once the camera is back in a stable position. This happened again today when the grid was moved.
+- **Cause:** this is the specified behaviour. F-VLT-12 calls for calibration at start and excludes a moved camera; open question OQ-18 covers how a moved camera comes back.
+- **Possible solutions:**
+  1. Resolve OQ-18: recalibrate automatically once the markers have been stable for N seconds.
+  2. Keep the spec and restart the node through a supervisor (systemd) or a monitor command.
+
+## 4. Exposure clamp darkened the image (fixed in branch: `4c8dafb`)
+
+- **Observed:** auto-exposure settled at 12.45 ms and gain 5.12 in the lab. The node clamped the exposure to the 2 ms maximum but kept the gain, so the image came out about 6× darker than auto-exposure intended.
+- **Fix in branch:** `lock_exposure_gain()` in `src/camera/frame_source.py` moves the clamped-away factor into the gain, up to the gain limit of 8. Unit tests are in `src/tests/camera/test_frame_source_exposure.py`.
+- **To do:** take the fix through the build workflow, or reject it there.
+
+## 5. Ball too dark in room light (open, requirement at risk)
+
+- **Observed:** with the lamp off (ADR-VLT-016 and ADR-VLT-020 allow room light only), the ball's luma has a median of 76 and a maximum of 103 at the allowed maximum of 2 ms exposure and gain 8. The target is 160–220 and the detector threshold is 150, so 0 % of frames detect the ball.
+- **Threshold 70 test** (debug profile):
+
+  | Run | Frames | Ball reported | Note |
+  |---|---|---|---|
+  | Ball present, running node | 3000 | 18.3 % | radius 9.7 px (true about 12–13), position ±0.3 px |
+  | Ball present, running node | 3000 | 9.4 % | radius about 8.8 px |
+  | Ball present, fresh start | 3000 | 33.5 % | radius about 9.5 px |
+  | Ball removed, running node | 3000 | 0 | no false detections |
+  | Ball removed, fresh start | 3000 | 0 | no false detections |
+
+  A lower threshold doesn't cause false detections, but it finds the ball in too few frames, and the radius comes out too small because only the brightest core passes the threshold.
+- **Cause:** about 2× too little light at the limits ADR-VLT-020 allows.
+- **Possible solutions:**
+  1. Brighter room lighting (about 2×) in the test room. This needs no spec change.
+  2. A decision on ADR-VLT-020 / ADR-VLT-016: allow a lamp, a longer exposure (more motion blur) or a higher gain (more noise).
+  3. Optics or target: a faster lens (larger aperture), or a brighter / more reflective ball.
+  4. Detector redesign: set the threshold from the ball measured at startup (rest position), or detect by difference from a background reference across the whole image instead of an absolute luma threshold. That requires an ADR change (ADR-VLT-028 currently limits the reference to the marker regions).
+
+## 6. Frame rate below target and loop over its time budget (partly fixed in branch: `41c2463`)
+
+- **Observed:**
+  - With the sensor at 120 fps, the node reaches well under 80 fps. Any pass over 8.3 ms skips a frame (newest-frame-only capture), so the rate falls toward 60.
+  - With the sensor at 100 fps: median 85.8 fps (F-VLT-43 asks for ≥ 80).
+  - Pass log at 100 fps: median pass 4.93 ms, and 95.6 % of passes exceed the 4 ms camera action budget (T1 step 2). Detection takes 3.71 ms on average (5.0 ms at threshold 70).
+  - The monitor image (JPEG) takes 12–14 ms in the loop at 5 Hz, and causes most passes over 10 ms. The first pass after calibration took 75 ms.
+- **Fix in branch:** `capture.sensor_frame_rate_hz` in the camera profile sets the sensor rate within the profile's 80–120 fps (default unchanged at 120).
+- **Possible solutions:**
+  1. Encode the monitor image outside the real-time loop (worker thread or process).
+  2. Use a region of interest around the last ball position, the scalability lever in the concept.
+  3. Make the sensor rate an official profile value (100 fps) in ADR-VLT-020.
+  4. Review the 4 ms budget against measured Pi 3 timings.
+  5. Do the work that follows calibration outside the loop, to remove the 75 ms spike.
+
+## 7. Thermal throttling on the Pi 3 (open, hardware)
+
+- **Observed:** the SoC reaches the 60 °C soft limit and drops to 1.2 GHz (`vcgencmd get_throttled` 0x80000). That raises pass times.
+- **Possible solutions:** a heatsink and a fan or a ventilated case. Report the throttle state in the node's health data so it shows on the monitor.
+
+## 8. Node stopped without an error (open, cause unknown)
+
+- **Observed:** once, after the Pi was moved, the node stopped without an error message. The dashboard kept showing the last fps and only marked the data as stale.
+- **Possible solutions:** run the node under systemd with automatic restart. Make stale nodes obvious in the dashboard. Log the exit reason (and check power or the camera cable, since the Pi had just been moved).
+
+## Debug-only changes on the Pi (not in the repo, to remove)
+
+- `/tmp/vlt_debug_node.py`: launcher that raises the calibration limit to 3 px.
+- `/tmp/vlt_debug_profile.json`: profile with `sensor_frame_rate_hz` 100 and `ball_luma_threshold` 70.
+- Measurement scripts and logs in `/tmp`.
+- Backups of the original files: `~/config.toml.bak`, `~/frame_source.py.bak`.
