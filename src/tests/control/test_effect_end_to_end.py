@@ -54,6 +54,13 @@ class EffectEndToEndTest(unittest.TestCase):
         self.assertTrue(all(r.effect.alarm is None and not r.effect.watchdog_expired for r in rec))
         self.assertEqual(w.control.counts["effect_watchdog_expired"], 0)
 
+    def test_run_detected_and_scored(self) -> None:
+        w, rec = self.run_world(seconds=6.0)
+        self.assertEqual(w.control.counts["run_start"], 1)                        # F-VLT-7: the release
+        self.assertTrue(w.control.runs.active)                                   # amplitude still > 50 mm
+        self.assertGreater(w.control.runs.hit_rate(), 0.9)
+        self.assertEqual(w.control.counts["run_completed"] + w.control.counts["run_aborted"], 0)
+
     def test_misaimed_galvo_raises_aiming_error_alarm(self) -> None:
         p = GalvoModel.nominal(CUBE).params.copy()
         p[P_OX] = 0.03                                                           # ≈ 1.7° offset: ≈ 80 mm off

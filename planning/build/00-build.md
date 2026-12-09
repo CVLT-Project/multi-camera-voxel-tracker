@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 65
+revision: 66
 created: 2026-11-02T15:27
-updated: 2026-12-09T17:45
+updated: 2026-12-09T18:30
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -37,7 +37,7 @@ register: —
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
 | 2 | concept | VLT/20-concept.v7.md (v6: VLT/20-concept.v6.md@2, v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
-| 3 | synthesis | VLT/30-synthesis.md | in_progress | 11 | 2026-12-05T10:03 | | |
+| 3 | synthesis | VLT/30-synthesis.md | in_progress | 12 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
 ### Gates VLT
@@ -135,6 +135,7 @@ register: —
 | 2026-12-09 16:00 | VLT | synthesis | slice done | block 2: EffectSupervisor (spot, aiming error, hit, alarms, watchdog) wired into ControlNode, reported but not yet acted on; LaserRig simulates the spot (D-39 … D-41). 175 tests OK. Concept drift D-40: F-VLT-26/42 values need §10 keys in the next concept version. Synthesis rev 11 |
 | 2026-12-09 17:00 | VLT | concept | redo (draft) | concept v8 (version 0.8, rev 1, `status: in_progress`) drafted from v7@2 as a proposal: mirror commands instead of 3D targets (the fitted galvo model never reached the galvo node; the laser team's node already speaks `SET x y` in [-1, 1]). Changes F-VLT-5, F-VLT-9, F-VLT-13 texts, the Target fields, GalvoModel ownership (laser → control team), OutputStream/TargetGuard/GalvoNode/SimOutputStream; new keys `galvo_limits`, `galvo_orientation` and the D-40 keys. Needs the laser team's agreement and the sponsor's acceptance; current concept stays v7@2; nothing committed (RULES §6). Synthesis block 3 (GalvoCalibration) paused until decided |
 | 2026-12-09 17:45 | VLT | concept | user decision | v8 draft rev 2 adds the proposed `target.schema.json` (§10). The user had the draft committed on `vlt/control-node-remaining` so the laser team can read it — an exception to RULES §6 (only accepted versions are committed); the file stays `status: in_progress`, v7@2 stays the current concept |
+| 2026-12-09 18:30 | VLT | synthesis | slice done | block 5 RunScorer ahead of blocks 3/4 (block 3 waits for v8, block 4 needs block 3): runs, release, end, hit/gap scoring, run_result; stillness from a position window because the filter speed is noisy on a still ball (D-43, R-3). 183 tests OK. Concept drift D-42: F-VLT-7 thresholds need keys. Synthesis rev 12 |
 
 ## Open items for the Director
 

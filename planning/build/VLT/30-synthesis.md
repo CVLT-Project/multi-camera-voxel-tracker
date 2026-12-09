@@ -2,9 +2,9 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 11
+revision: 12
 created: 2026-12-05T10:03
-updated: 2026-12-09T16:00
+updated: 2026-12-09T18:30
 input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
 feature: VLT
 git: yes
@@ -324,6 +324,8 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 | D-39 | A laser spot in the hardware-free world | `sim/laser_rig.py` `LaserRig` (control team): the galvo stand-in's current target → angles with the galvo node's model (`command`) → beam of the physical galvo (`truth`, may be misaimed) → first surface hit: ball sphere, else floor / far walls, else the room floor outside the cube. Ball spots are seen only by cameras on the lit side. The control test double cameras take it as `spot_source` (with the same pixel noise); `CameraNodeSim` is not changed. Galvo state taken at the camera's step (≈ 9.5 ms after exposure). | F-VLT-6/7/26/42 need a spot that follows the real aim, including a misaimed galvo. |
 | D-40 | Values F-VLT-7/16/26/42 name, without a §10 key | Module constants in `control/effect_supervisor.py`: aiming-error limit 50 mm, persistence 500 ms, effect watchdog 500 ms, one frame period = 12.5 ms (80 fps profile minimum). **Concept drift:** F-VLT-26 says "configurable" (and F-VLT-42 for test profiles) — keys to be added in the next concept version. | `Config` rejects unknown keys (F-VLT-24); adding keys is a concept change. |
 | D-41 | EffectSupervisor details the §11 text leaves open | Spot on the ball: mean of the sphere hits of all cameras that see the spot inside their ball disc; off the ball: least-squares triangulation of ≥ 2 cameras. "While armed" = TRACKING (spot outside the cube). The F-VLT-16 window compares the exposure **start** (`t_exposure − exposure/2`) with laser-off + switch-off delay + one frame period. The watchdog runs only while the GalvoStatus says the laser is on; its origin is the reported laser-on time, then the exposure of each valid measurement, converted to the local monotonic clock at reception. Wired into ControlNode after the Predictor; alarms and the expiry are logged (`alarm`, `effect_watchdog_expired`) and reported (`aiming_error_mm`, `spot_mm`), **acted on by ModeMachine from block 4**. Control node uses `GalvoModel.nominal` until GalvoCalibration (block 3). | §11 fixes the rules, not these details. |
+| D-42 | Thresholds F-VLT-7 names ("all thresholds are configurable") without a §10 key | `run_start_amplitude_mm`, `run_end_amplitude_mm`, `release_speed_mm_s` from Config; module constants in `control/run_scorer.py` for still speed 20 mm/s, hold 0.5 s, rest still 3 s, rest window 30 mm, swing-period window 2 s, and a release window of 0.5 s after the hold ends. **Concept drift:** keys to be added with the next concept version (with D-40). | Same reason as D-40. |
+| D-43 | "Speed < 20 mm/s" on a ball held still | Still = the fused positions of the last 0.5 s lie in a box with diagonal ≤ 20 mm/s × 0.5 s = 10 mm (mean speed over the window); "still for 3 s" = still at every update for 3 s. Release: the predictor's horizontal velocity towards rest > `release_speed_mm_s` within 0.5 s after a far hold; moving away from rest cancels the hold. Hit = EffectSupervisor hit, valid ball state and the laser actually on (GalvoStatus); no ball state = gap and miss. RunScorer runs after the Target is sent; `run_start` / `run_end` events, `run_result` per run, `hit_rate_run` / `hit_rate_last_run` in `status`. | Found in the world test: the filter's speed on a held ball is noisy (p90 24 mm/s, p99 64 mm/s at σ 0.5 px — R-3), so "speed < 20 mm/s for 0.5 s" was never met and no run started. |
 
 **Unit tests** — `src/tests/control/`
 
@@ -342,6 +344,13 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 | | `test_aiming_error_persistence` | error > 50 mm with unmeasurable slots between → alarm exactly 500 ms after the first exposure; one error ≤ 50 mm ends the episode | F-VLT-26 (T6) |
 | | `test_watchdog_tracking` | valid at 390 ms → not expired at 490 ms after it, expired at 505 ms; sticky after a later valid measurement; cleared by laser off | F-VLT-42 |
 | | `test_watchdog_from_first_placement_and_scan_measurement` | no spot after laser-on → expired after 500 ms; scan: one camera does not count, two without a ball do | F-VLT-42 |
+| `control/run_scorer.py` | `test_release_start_end_and_score` | damped swing released after a 2 s hold → one start ≤ 0.2 s after release, one end within one swing period of the envelope crossing 50 mm, completed, hit rate 1 | F-VLT-7 |
+| | `test_half_hits_and_gaps` | every second update a hit, 0.3 s without ball state → gap 0.3 s, hit rate as counted | F-VLT-7 |
+| | `test_laser_off_is_a_miss` | laser off → hit rate 0 | F-VLT-7 |
+| | `test_carrying_outward_does_not_start` | carried out from rest, or moved further out after a hold → no start | F-VLT-7 |
+| | `test_no_hold_no_start` | already swinging, never held → no start | F-VLT-7 |
+| | `test_safe_aborts` | safe at 3 s → aborted, duration ≈ 3 s | F-VLT-7, ADR-VLT-006 |
+| | `test_rest_follows_still_ball` | still 3 s at 22 mm from rest → rest updated; at 40 mm → unchanged | F-VLT-7 |
 
 **Integration tests** — `tests/control/test_effect_end_to_end.py` (three test-double cameras σ 0.5 px + LaserRig → ControlNode → galvo stand-in, memory transport)
 
@@ -350,6 +359,7 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 | Held-then-released swing, galvo as modelled | aiming error measurable in > 80 % of tracking slots, p95 < 10 mm; hit in > 80 %; no alarm, no watchdog expiry | F-VLT-6, F-VLT-7, F-VLT-26, F-VLT-42 |
 | Misaimed galvo (x offset 0.03 rad ≈ 80–100 mm) | `aiming_error` alarm 500–600 ms after tracking starts | F-VLT-26 (T6) |
 | Spot never seen | watchdog expired 500–600 ms after tracking (laser-on) starts | F-VLT-42 |
+| Held-then-released swing, run scoring | one `run_start` (120 ms after the release), run still active at 6 s, hit rate > 0.9 (measured 1.0) | F-VLT-7 |
 
 ## Slice log
 
@@ -512,6 +522,14 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 - **Numbers:** tracking with σ 0.5 px, 6.5 s after 0.5 s of tracking: aiming error measurable in 649/649 slots, p50 0.9 mm, p95 1.8 mm, p99 2.3 mm; hit in every slot. Misaimed galvo: alarm 500–600 ms after tracking starts. No spot: watchdog expired 500–600 ms after laser-on.
 - **Tests:** 175 run, OK with 1 expected failure.
 - **Open:** D-40 keys for the next concept version; ModeMachine reaction (block 4); GalvoCalibration replaces the nominal model (block 3).
+### Remaining blocks, 5 — RunScorer (ahead of 3 and 4)
+
+- **Order:** block 3 (GalvoCalibration) waits for the v8 decision (mirror commands; where the model lives decides the fit input); block 4 (full ModeMachine) needs the scan and check outcomes of block 3. RunScorer depends on neither, so it comes first (2026-12-09).
+- **Traces to:** F-VLT-7, ADR-VLT-006.
+- **Red → green:** `tests/control/test_run_scorer.py` (7), `test_effect_end_to_end.py::test_run_detected_and_scored` → `control/run_scorer.py`, ControlNode wiring (D-42, D-43). Code bug found by the world test and fixed: stillness from the filter's instantaneous speed never held on a still ball with noise (R-3) → position window (D-43).
+- **Numbers:** world with σ 0.5 px: run start 120 ms after the release; hit rate 1.0 over the first 3 s of the run.
+- **Tests:** 183 run, OK with 1 expected failure.
+- **Open:** D-42 keys for the next concept version; run end in the world needs a longer or more damped scenario (covered by the unit test); F-VLT-7 acceptance on the reference data set (S6).
 
 ## 14. Synthesis Gap Analysis
 

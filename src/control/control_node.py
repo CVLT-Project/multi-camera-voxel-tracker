@@ -6,8 +6,8 @@ Each slot, in this order: drain links → ValidityGate → Triangulator → Pred
 → ModeMachine → TargetBuilder → send Target → monitoring (non-blocking). A Target is sent every slot
 in every mode (an idle one when the laser is not allowed), so the galvo timeout tells "control alive"
 from "control dead". The EffectSupervisor's alarms and watchdog are logged and reported; ModeMachine
-acts on them from the next block on. GalvoCalibration, RunScorer, ChainStats and SessionRecorder join
-in later blocks; the ModeMachine is the interim S1 rule set (D-32).
+acts on them from a later block. RunScorer scores runs after the Target is sent. GalvoCalibration,
+ChainStats and SessionRecorder join in later blocks; the ModeMachine is the interim S1 rule set (D-32).
 
 Run on the node: `python3 -m control.control_node` (PTP grandmaster, RT priority, core 3).
 Hardware-free demo of S1: `python3 -m control.control_node --sim` (the camera team's CameraNodeSim
@@ -32,6 +32,7 @@ from common.udp_link import StateLink
 from control.effect_supervisor import Effect, EffectSupervisor
 from control.mode_machine import Decision, Facts, Mode, ModeMachine
 from control.predictor import Kinematic, Predictor
+from control.run_scorer import RunResult, RunScorer
 from control.target_builder import TargetBuilder
 from control.triangulator import Fix, Triangulator
 from control.validity_gate import GateResult, ValidityGate
@@ -79,6 +80,8 @@ class ControlNode:
         self.galvo_model = GalvoModel.nominal(cube.size)     # D-38 stand-in; GalvoCalibration replaces it
         self.effect = EffectSupervisor(config, self.triangulator.cameras, self.galvo_model, cube, clock)
         self._alarm: str | None = None
+        self.runs = RunScorer(config)
+        self._run_id = 0
         self._watchdog_reported = False
         self.predictor = Predictor(config.get("ball_loss_grace_ms"))
         self.modes = ModeMachine(config, log)
@@ -164,6 +167,7 @@ class ControlNode:
             target = self.builder.idle(t_slot, decision.epoch)
         if self.links.galvo.send("target", target):
             self.counts["target_out"] += 1
+        self._score(t_slot, k if ball_state else None, effect, decision)
         self.last = SlotResult(slot, t_slot, gate, fix, k if ball_state else None, decision, target, effect)
         self._push(t_slot, t_start, received, discarded, gate, fix, k if ball_state else None, decision, target)
 
@@ -179,6 +183,23 @@ class ControlNode:
             self._event("effect_watchdog_expired", "no measurable spot for 500 ms",
                         {"origin_ns": str(self.effect.watchdog_origin_ns)})
         self._watchdog_reported = effect.watchdog_expired
+
+    def _score(self, t_slot: Ns, k: Kinematic | None, effect: Effect, decision: Decision) -> None:
+        """RunScorer per slot (F-VLT-7): run_start / run_end events and the run_result (ADR-VLT-006)."""
+        res = self.runs.update(t_slot, k, effect.hit, self.effect.laser_on, decision.mode is Mode.SAFE)
+        if self.runs.started:
+            self._run_id = (self._run_id + 1) & 0xFFFFFFFF
+            self.counts["run_start"] += 1
+            self._event("run_start", "release", {"run_id": self._run_id, "t_ns": str(t_slot)})
+        if res is not None:
+            self.counts["run_" + res.outcome] += 1
+            self._event("run_end", res.outcome, {"run_id": self._run_id, "t_ns": str(t_slot)})
+            self.monitor.push("run_result", self._run_payload(res))
+
+    def _run_payload(self, res: RunResult) -> dict[str, Any]:
+        return {"run_id": self._run_id, "t_start_ns": str(res.t_start), "t_end_ns": str(res.t_end),
+                "duration_s": round(res.duration_s, 3), "hit_s": round(res.hit_s, 3), "gap_s": round(res.gap_s, 3),
+                "hit_rate": round(res.hit_rate, 4), "outcome": res.outcome}
 
     def _event(self, name: str, reason: str, details: dict) -> None:
         if self.log is not None:
@@ -240,7 +261,8 @@ class ControlNode:
             "latch": None, "camera_status": cams,
             "aiming_error_mm": None if self.last is None or self.last.effect is None
             or self.last.effect.aiming_error_mm is None else round(self.last.effect.aiming_error_mm, 2),
-            "hit_rate_run": None, "hit_rate_last_run": None,
+            "hit_rate_run": None if self.runs.hit_rate() is None else round(self.runs.hit_rate(), 4),
+            "hit_rate_last_run": None if self.runs.last_result is None else round(self.runs.last_result.hit_rate, 4),
             "galvo": None if g is None else {
                 "laser_on": g.laser_on, "laser_off_reason": g.laser_off_reason,
                 "age_ms": round((self.clock.mono() - self._galvo_rx_mono) / 1e6, 1)},
