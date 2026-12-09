@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 71
+revision: 73
 created: 2026-11-02T15:27
-updated: 2026-12-10T01:00
+updated: 2026-12-10T02:10
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -141,6 +141,8 @@ register: —
 | 2026-12-09 21:00 | VLT | synthesis | slice done | Remaining blocks, 3: v8 adaptation (Target mirror fields, GalvoModel in commands with DLT start, TargetBuilder via the model, galvo stand-in output clamp, LaserRig) and GalvoCalibration (search, response, steering, fit; arming check), EffectSupervisor search hold (D-44 … D-47). Closed-loop scan 2.8 s, RMS 0.23 mm. 199 tests green. Finding D-47: with limits ±0.8 a galvo whose centre misses the cube fails the envelope check. Synthesis back to in_progress at rev 13 |
 | 2026-12-09 23:00 | VLT | synthesis | slice done | Remaining blocks, 4: full ModeMachine (scan at start, arming check, faults, latch, scan attempts, dry runs), ControlNode wiring with the stored galvo calibration (D-48 … D-52). 213 tests green. Deviation reported: scan failures counted consecutively (F-VLT-13) instead of reset only at start (§State machine) |
 | 2026-12-10 01:00 | VLT | synthesis | slice done | Remaining blocks, 6: ChainStats and SessionRecorder with replay of a recording (D-53 … D-58); bug found and fixed: a hanging ball voided every scan measurement for F-VLT-42 (D-57). All remaining control blocks done; 221 tests green |
+| 2026-12-10 01:20 | VLT | synthesis | user decisions | PR #34 merged (user). S7 part 2 on branch `vlt/monitor-part2` from main (b5bd37a), slice by slice: 1 control and galvo in the dashboard, 2 overlays (F-VLT-38), 3 chain statistics, 4 cross-node checks, 5 acceptance and concept v9 before the merge. Chain statistics are **recomputed on the laptop** with the same ChainStats from the mirror stream and slot records (no new MonitorMessage kind, no team review). The galvo stand-in gets `status` and `target_record` so galvo views and checks can be tested (the laser team's node sends neither) |
+| 2026-12-10 02:10 | VLT | synthesis | slice done | S7 part 2, slice 1: control and galvo in the dashboard — limits of the control and galvo values, run and event history, galvo stand-in `status` / `target_record`, control `latch` as the §11.1 object (code drift fixed), world → monitor test (D-59 … D-62). 230 tests green. Finding: the control node reports no loop high-water mark, so its 1 ms step WCET cannot be shown yet. Synthesis rev 16 |
 
 ## Open items for the Director
 
@@ -148,7 +150,7 @@ register: —
 - ~~Concept revision needed before the S1 merge~~ — done: `VLT/20-concept.v3.md` accepted 2026-12-05. The v3 port and message items were approved by all three teams on 2026-12-05.
 - Concept v4 accepted 2026-12-05 (version 0.4); synthesis synced to v4 (rev 4, OQ-19 keys in `Config`). Concept v5 accepted 2026-12-05 (current, version 0.5: ADR-VLT-028 Detector in front of markers); code synced in synthesis rev 5 (S2c). Still open: A-9 (camera second mark, options a/b/c, before the NF-VLT-5 measurement) and OQ-18 (moved-camera calibration revocation, before S2; for v5).
 - Tracked open items from Gate 2: A-5 / R-1 (camera mode: field of view vs. ≥ 80 fps, bench check in S2 — S2 accepted only with it) and A-6 / R-2 (Python timing, bench checks in S2 and S3). A failure leads to a change request (NF-VLT-18, layout or compiled kernel).
-- S7 part 1 done on branch `vlt/monitor` (2026-12-08). Concept v6 with the monitor interface additions accepted 2026-12-08; the branch is ready for a pull request. Part 2 (overlays of the fused position, chain statistics, cross-node checks, SessionRecorder, replay acceptance) follows the rest of S1.
+- S7 part 2 started 2026-12-10 on `vlt/monitor-part2` (laptop-side chain statistics; concept v9 needed before the merge). S7 part 1 done on branch `vlt/monitor` (2026-12-08). Concept v6 with the monitor interface additions accepted 2026-12-08; the branch is ready for a pull request. Part 2 (overlays of the fused position, chain statistics, cross-node checks, SessionRecorder, replay acceptance) follows the rest of S1.
 - Finding S7-1 fixed 2026-12-08 in `camera/sim_camera.py` (camera team module, changed on the user's decision): tell the camera team.
 - S1 control core done 2026-12-09 on `vlt/initial_control_node_implementation` (synthesis rev 8, committed, PR #32). Concept v7 accepted 2026-12-09 (OQ-18 option 1, `calibration_valid` required without default). Code follows v7 (synthesis rev 9; the change to `sim/camera_node_sim.py` was made on the user's decision — tell the camera team). Before the merge: the review of the message change by the camera, control and laser teams (§11.8). Next control blocks: GalvoModel (laser team, or a stand-in), EffectSupervisor, GalvoCalibration, full ModeMachine, RunScorer, ChainStats, SessionRecorder.
 - Concept v8 accepted 2026-12-09 (mirror commands, search-based galvo scan). The laser team's node must speak the new Target (`mirror*`) — tell them; their review of the message change follows §11.8.

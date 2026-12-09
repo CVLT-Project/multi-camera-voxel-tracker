@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 15
+revision: 16
 created: 2026-12-05T10:03
-updated: 2026-12-10T01:00
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
+updated: 2026-12-10T02:10
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), CONTEXT.md, decisions/, test_tooling.md@9, deployment.md@2
 feature: VLT
 git: yes
 ---
@@ -392,6 +392,33 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 | Spot never seen | watchdog expired 500–600 ms after tracking (laser-on) starts | F-VLT-42 |
 | Held-then-released swing, run scoring | one `run_start` (120 ms after the release), run still active at 6 s, hit rate > 0.9 (measured 1.0) | F-VLT-7 |
 
+### Monitor, S7 part 2 (revision 16 onwards)
+
+_Decided by the user on 2026-12-10: PR #34 merged; S7 part 2 on branch `vlt/monitor-part2`, slice by slice — 1 control and galvo in the dashboard, 2 overlays (F-VLT-38), 3 chain statistics, 4 cross-node checks, 5 acceptance; concept v9 before the merge. **Chain statistics are recomputed on the laptop** with the same ChainStats from the mirror stream and the slot records (no new MonitorMessage kind). The galvo stand-in gets `status` and `target_record`, so the galvo views and checks can be tested (the laser team's node sends neither yet)._
+
+**Design choices (stated, not silently picked — RULES §10.1)**
+
+| # | Point the concept leaves open | Choice for synthesis | Why |
+| --- | --- | --- | --- |
+| D-59 | Limits of the control and galvo values (F-VLT-37; D-21 left them to part 2) | Control: `aiming_error_mm` > `aiming_error_max_mm` (F-VLT-26); `galvo.age_ms` > 100 ms (F-VLT-25, the control node's "status lost", D-50 — a module constant on the laptop, which does not import the control package). Galvo: `target_age_ms` > `laser_timeout_ms` (F-VLT-10); `underruns` > 0 (F-VLT-15). Every node: overruns summed over its `health.loops` > 0 (NF-VLT-33). Each shown with its limit, like part 1. | The limits the system already has for these values; nothing new invented. |
+| D-60 | Run results and events: newest only, or a history | The view keeps the last 20 `run_result` (with node and session) and the last 50 `event` of all nodes (envelope `t_ns`), newest first by arrival. The ticker shows these events; the `diagnostics` summary stays the source for a late connect (F-VLT-40) and for the node-state panel. | `MonitorServer` keeps the newest per kind (§11); runs and events are a sequence, and the event list should not wait for the 1 s diagnostics. |
+| D-61 | The galvo stand-in and the monitor | `GalvoNodeSim` pushes the §11.1 `status` at most every 50 ms and one `target_record` per received Target once its fate is known: rejected → at once with the reason; accepted → when applied, or with `t_applied_ns` null when it expired or a newer target replaced it before it was played (a miss). No output stream → `underruns` 0. `build_world(monitor=True)` gives the stand-in its own MonitorLink (own session); in-process tests set `world.galvo.monitor`. | User decision 2026-12-10. The §11.1 payloads of the galvo node, so the laser team's node can follow the same contract. |
+| D-62 | Control `status.latch` | The §11.1 object `{cause, t_ns}`: `ModeMachine.latch` is set when the latch is set (cause = the fault or alarm, `t_ns` = the slot) and cleared with it. The code sent the string `"latched"`. | Drift in the code, fixed towards the concept (no concept change). |
+
+**Unit and integration tests**
+
+| Module | Test | Input → expected | Requirement |
+| --- | --- | --- | --- |
+| `monitor/monitor_server.py` | `test_control_galvo_view.py::test_control_and_galvo_shown` | control and galvo `status` → in the view, no highlight | F-VLT-34 |
+| | `::test_run_results_kept_newest_first` | 25 run results → 20 kept, newest first, with session | F-VLT-7, F-VLT-34, D-60 |
+| | `::test_events_kept_from_all_nodes` | events of control, galvo, camera → 50 kept, newest first, node and `t_ns` | F-VLT-40, D-60 |
+| | `::test_control_and_galvo_highlights` | aiming error 61 mm, galvo age 150 ms, target age 120 ms, 2 underruns → each flagged with its limit | F-VLT-37, D-59 |
+| | `::test_loop_overruns_highlighted_on_any_node` | camera loop with 3 overruns → `overruns` flagged | NF-VLT-33, D-59 |
+| `sim/galvo_node_sim.py` | `test_galvo_node_sim.py::test_status_payload_and_rate` | 100 Hz targets for 300 ms → 5–7 `status`, §11.1 fields, mirror command | F-VLT-34, D-61 |
+| | `::test_target_records` | applied, rejected (setup), replaced before play, newer → one record each, `t_applied_ns` set / null | F-VLT-39, D-61 |
+| `control/mode_machine.py` | `test_targets_and_modes.py::test_alarm_latches_until_kill_cycled` (extended) | alarm → `latch` = cause and slot time; cleared with the latch | F-VLT-21, D-62 |
+| world → monitor | `test_world_to_monitor.py` (2) | three test-double cameras σ 0.5 px → ControlNode → galvo stand-in, both pushing into a MonitorServer in-process (`ServerFeed`), held swing 6 s → TRACKING, aiming error < 50 mm, hit rate > 0.8, laser on, no highlight, nothing rejected; `armed` then `run_start` in the events | F-VLT-34, F-VLT-37, F-VLT-40 |
+
 ## Slice log
 
 <!-- One block per slice, in order. Written after the slice, never before. -->
@@ -586,6 +613,14 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 - **Numbers (world, σ 0.5 px):** visible chain end to end 20.7 ms (sim latencies are fixed); sum of stage means = end-to-end mean; `to_galvo` ≈ 5 ms (placement lead). Recorded 9 s session (scan, check, tracking, kill switch): 900 slots replayed, 0 mismatches.
 - **Tests:** 221 run, OK with 1 expected failure (≈ 60 s).
 - **Open:** dashboard view and per-run file of the chain statistics on the laptop (S7 part 2); NF-VLT-18 acceptance on hardware (S8); per-datagram receive stamps (SO_TIMESTAMP) would split `to_control`.
+
+### S7 part 2, slice 1 — control and galvo in the dashboard
+
+- **Traces to:** F-VLT-7 (run results shown), F-VLT-21 (latch cause), F-VLT-34, F-VLT-37, F-VLT-40, NF-VLT-33 (overruns), F-VLT-39 (`target_record`).
+- **Red → green:** `tests/monitor/test_control_galvo_view.py` (5), `tests/monitor/test_world_to_monitor.py` (2), two galvo stand-in tests, one extended ModeMachine test → `monitor/monitor_server.py` (D-59, D-60), `sim/galvo_node_sim.py` (D-61), `sim/s1_world.py` (galvo MonitorLink), `control/mode_machine.py` + `control/control_node.py` (D-62), dashboard: tracking and galvo panels with limits, runs box, events ticker from the pushed events, mirror command instead of `aim_deg` (v8), overruns column for every node. New test helper `ServerFeed` (`tests/monitor/helpers.py`, registered).
+- **Dashboard check:** no browser on the build machine; the page's script was run in Node with a stub DOM on a view from a 12 s simulated world and on a view with a latch, runs and a galvo underrun — no error, values with limits as expected. The check by hand in a browser follows with slice 5.
+- **Tests:** 230 run, OK with 1 expected failure (`.venv/bin/python3 -m unittest discover -s src -t src -p "test_*.py"`, ≈ 55 s).
+- **Open:** the control node reports no loop high-water mark in `health.loops` (only the camera does), so its T1 stage 5 WCET (1 ms) cannot be highlighted yet (NF-VLT-33) — reported, not part of the monitor.
 
 ## 14. Synthesis Gap Analysis
 

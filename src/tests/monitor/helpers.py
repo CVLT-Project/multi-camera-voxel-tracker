@@ -60,3 +60,26 @@ def image(frame_seq: int = 1) -> dict:
 
 def copy_of(d: dict) -> dict:
     return copy.deepcopy(d)
+
+
+class ServerFeed:
+    """A MonitorLink stand-in for in-process tests (S7 part 2): every push is encoded as on the wire
+    and fed straight into a MonitorServer, arrival time = the world clock's monotonic time.
+    Unlike MonitorLink it drops nothing and sends no diagnostics summary."""
+
+    def __init__(self, server, node: str, session_id: str, clock) -> None:
+        from common.messages import MessageCodec
+        self.server, self.node, self.session_id, self.clock = server, node, session_id, clock
+        self.codec, self.seq = MessageCodec(), 0
+
+    def push(self, kind: str, payload) -> None:
+        from common.messages import MonitorMessage
+        if not isinstance(payload, (bytes, bytearray)):
+            payload = self.codec.encode(MonitorMessage(node=self.node, session_id=self.session_id,
+                                                       monitor_seq=self.seq, t_ns=self.clock.now(), kind=kind,
+                                                       payload=payload))
+            self.seq = (self.seq + 1) & 0xFFFFFFFF
+        self.server.feed(bytes(payload), self.clock.mono())
+
+    def close(self, timeout_s: float = 2.0) -> None:
+        pass

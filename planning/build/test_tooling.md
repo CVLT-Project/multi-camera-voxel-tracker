@@ -2,10 +2,10 @@
 stage: shared
 owner: build-synthesis
 status: in_progress
-revision: 8
+revision: 9
 created: 2026-11-02T15:28
-updated: 2026-12-09T01:30
-input: VLT/20-concept.md@35, M4 camera-team report request (chat, 2026-12-01), VLT/20-concept.v2.md@1, VLT/20-concept.v3.md@1, camera port onto src/common (2026-12-05), S7 part 1 monitor (2026-12-08), S1 control core (2026-12-09)
+updated: 2026-12-10T02:10
+input: VLT/20-concept.md@35, M4 camera-team report request (chat, 2026-12-01), VLT/20-concept.v2.md@1, VLT/20-concept.v3.md@1, camera port onto src/common (2026-12-05), S7 part 1 monitor (2026-12-08), S1 control core (2026-12-09), S7 part 2 (2026-12-10)
 ---
 
 # Test & Debug Tooling Register
@@ -26,6 +26,7 @@ _Single inventory of every test runner, fixture generator, debug helper, inspect
 | CameraNode standalone `--sim` runner | Run the full `CameraNode` loop (`Calibrator`, `Detector`, `PoseCheckWorker`, UDP output to the control ports, `MonitorLink`) without Pi/camera/PTP hardware | `cd src && python3 -m camera.camera_node --sim` | `--camera-id`, `--frames`, `--fps`, `--no-ball`, `--moved-after`, `--inline-pose`, `--save-images`, `--dump-obs`, `--verbose`, `--log-dir` | Python ≥ 3.11 on Linux/WSL, `numpy`, `opencv-python`; offline, no hardware | `src/camera/README.md` | active |
 | Reference dataset & CN-T7 offset tools | Export/validate NF-VLT-21 PNG+JSONL reference packs and estimate the per-camera `t_exposure_ns` offset from the triangulation residual (`CN-T7`) | `cd src && python3 -c "from sim.reference_dataset import validate_reference_dataset"` / `tools/check_timing_offset.py` | `Path` to reference dataset / 3-camera observations | Python ≥ 3.11, `numpy`, `opencv-python`; offline, no hardware | `src/camera/README.md` | active |
 | ArUco marker sheet generator | Print-ready A4 PDF / PNG sheets of the 12 `DICT_4X4_50` markers at exact scale | `cd src && python3 -m tools.generate_markers --out-pdf config/markers_400mm_a4.pdf` | `--out-pdf`, PNG output options | Python ≥ 3.11, `numpy`, `opencv-python`; offline | `src/camera/README.md` | active |
+| ServerFeed (S7 part 2) | Test helper: a MonitorLink stand-in that encodes each push as on the wire and feeds it straight into a `MonitorServer` (arrival = the world clock's monotonic time), so a simulated world can be watched by the monitor in-process, deterministic, without sockets or the sender process | `from tests.monitor.helpers import ServerFeed`; `ServerFeed(server, node, session_id, clock)` as `monitor=` of `build_world`, or assigned to `world.galvo.monitor` | `node`, `session_id` (set the control node's after `build_world`), `clock` | Python stdlib; the world itself needs numpy + opencv | `VLT/30-synthesis.md` §13 *Monitor, S7 part 2* | active |
 
 **Column guide** — Invocation: the exact command line from the repo root. Environment & preconditions: target env (dev/stage/prod), LLM or network calls (yes/no), required mocks, test data location, env vars/secrets. Status: `active` | `obsolete (reason)`.
 

@@ -15,6 +15,11 @@ every 50 ms.
 v8: `command(t)` is the mirror command on the output at time t — the OutputStream's
 c + ċ·dt + ½c̈·dt² of the applied target, clamped to `galvo_limits` (F-VLT-9). The node holds
 no galvo model.
+
+Monitoring (S7 part 2, D-61): besides the mirrored GalvoStatus it pushes the §11.1 `status` at
+most every 50 ms (≤ 20 Hz) and one `target_record` per received Target, sent when its fate is
+known: rejected at once; accepted when it is applied, or with `t_applied_ns` null when it expired
+or a newer target replaced it before it was played (a miss, F-VLT-39).
 """
 
 from __future__ import annotations
@@ -51,6 +56,8 @@ class GalvoNodeSim:
         self._next: Ns = clock.now()
         self._seq = 0
         self._pending: Target | None = None           # newest accepted, maybe not yet due
+        self._pending_rx: Ns = 0
+        self._last_status_push: Ns | None = None
         self.current: Target | None = None            # on the output
         self._applied: Target | None = None           # last target ever applied
         self._last_fresh_mono: int | None = None
@@ -77,16 +84,24 @@ class GalvoNodeSim:
     def next_time(self) -> Ns:
         return self._next
 
-    def _accept(self, t: Target, now: Ns) -> bool:
+    def _reject_reason(self, t: Target, now: Ns) -> str | None:
         if t.setup_revision != self.setup_revision:
-            self.rejected["setup_mismatch"] += 1
+            reason = "setup_mismatch"
         elif now >= t.t_valid_until_ns:
-            self.rejected["expired"] += 1
+            reason = "expired"
         elif now - t.t_created_ns > self._transport_ns:
-            self.rejected["transport_age"] += 1
+            reason = "transport_age"
         else:
-            return True
-        return False
+            return None
+        self.rejected[reason] += 1
+        return reason
+
+    def _record(self, t: Target, t_rx: Ns, reason: str | None, t_applied: Ns | None, laser: bool) -> None:
+        if self.monitor is not None:
+            self.monitor.push("target_record", {
+                "target_seq": t.seq, "control_session_id": t.session_id, "t_rx_ns": str(t_rx),
+                "accepted": reason is None, "reject_reason": reason, "t_place_ns": str(t.t_place_ns),
+                "t_applied_ns": None if t_applied is None else str(t_applied), "laser_on": laser})
 
     def _block(self, epoch: int) -> None:
         self.blocked_epoch = epoch if self.blocked_epoch is None else max(self.blocked_epoch, epoch)
@@ -99,11 +114,18 @@ class GalvoNodeSim:
         if t is not None:
             if "control" in res.new_sessions:
                 self._block(t.arm_epoch)                       # a new control session must re-arm
-            if self._accept(t, now):
-                self._pending = t
+            reason = self._reject_reason(t, now)
+            if reason is None:
+                if self._pending is not None and self._pending is not self._applied:
+                    self._record(self._pending, self._pending_rx, None, None, False)   # replaced, never played
+                self._pending, self._pending_rx = t, now
                 self._last_fresh_mono = self.clock.mono()
+            else:
+                self._record(t, now, reason, None, False)
         changed = False
         if self._pending is not None and now >= self._pending.t_valid_until_ns:
+            if self._pending is not self._applied:
+                self._record(self._pending, self._pending_rx, None, None, False)       # expired unused
             self._pending = None
         if self._pending is not None and self._pending.t_place_ns <= now + self._block_ns:
             if self._pending is not self._applied:
@@ -135,9 +157,25 @@ class GalvoNodeSim:
         self.laser_off_reason = reason
         if changed:
             self.applied.append(Applied(now, self.current, laser))
+            self._record(self.current, self._pending_rx, None, now, laser)
         if changed or self._last_status is None or now - self._last_status >= STATUS_PERIOD_NS:
             self._send_status(now)
+        if self.monitor is not None and (self._last_status_push is None
+                                         or now - self._last_status_push >= STATUS_PERIOD_NS):
+            self._push_status(now)
         self._next = now + self._block_ns
+
+    def _push_status(self, now: Ns) -> None:
+        """§11.1 `status` of the galvo node (D-61); the stand-in has no output stream, so no underruns."""
+        self._last_status_push = now
+        sync, mirror = self.clock.sync(), self.command(now)
+        self.monitor.push("status", {
+            "laser_on": self.laser_on, "laser_off_reason": self.laser_off_reason,
+            "kill_switch_pressed": self.kill_switch_pressed, "blocked_epoch": self.blocked_epoch,
+            "target_age_ms": None if self._last_fresh_mono is None
+            else round((self.clock.mono() - self._last_fresh_mono) / 1e6, 2),
+            "mirror": None if mirror is None else [round(c, 6) for c in mirror], "underruns": 0,
+            "synced": sync.synced, "clock_offset_ns": str(sync.offset_ns)})
 
     def _send_status(self, now: Ns) -> None:
         sync = self.clock.sync()

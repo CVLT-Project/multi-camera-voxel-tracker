@@ -7,6 +7,9 @@ own input as "monitor data incomplete" (D-19), runs PlausibilityChecker on the r
 values outside their limits (D-21), and writes a session file without images (D-24). The
 dashboard gets the whole view as a server-sent event every 250 ms (D-22). Arrival times are the
 laptop's monotonic clock (D-18). Nothing is ever sent to the nodes.
+
+S7 part 2: the control and galvo values with their limits (D-59); the last run results and events
+of all nodes are kept, not only the newest (D-60).
 """
 
 from __future__ import annotations
@@ -32,6 +35,9 @@ _INCOMPLETE_NS = _S                      # D-19: incomplete for 1 s after the la
 _UINT32 = 0xFFFFFFFF
 _EVENT_PERIOD_S = 0.25                   # D-22
 _INCIDENTS_MAX = 200
+_RUNS_MAX = 20                           # D-60
+_EVENTS_MAX = 50
+GALVO_STATUS_MAX_AGE_MS = 100.0          # F-VLT-25, D-50: two galvo status periods, then "status lost"
 _DASHBOARD = Path(__file__).resolve().parent / "dashboard" / "index.html"
 
 
@@ -60,6 +66,8 @@ class MonitorServer:
         self._offset_limit_ms = config.get("clock_sync_limit_ms")
         self._pose_limit_px = config.get("pose_check_max_error_px")
         self._store_images = config.get("store_images")
+        self._aim_limit_mm = config.get("aiming_error_max_mm")
+        self._laser_timeout_ms = float(config.get("laser_timeout_ms"))
         self._codec = MessageCodec()
         self._checker = PlausibilityChecker(config, WCET_MS)
         self._lock = threading.Lock()
@@ -70,6 +78,8 @@ class MonitorServer:
         self._seqs: dict[tuple[str, str], tuple[str, int]] = {}      # (node, stream) → (session, last seq)
         self._incomplete_until: dict[str, int] = {}
         self._incidents: deque[dict[str, Any]] = deque(maxlen=_INCIDENTS_MAX)
+        self._runs: deque[dict[str, Any]] = deque(maxlen=_RUNS_MAX)
+        self._events: deque[dict[str, Any]] = deque(maxlen=_EVENTS_MAX)
         self._rejected: Counter[str] = Counter()
 
         session_dir.mkdir(parents=True, exist_ok=True)
@@ -116,6 +126,12 @@ class MonitorServer:
 
             if isinstance(msg, MonitorMessage):
                 state["latest"][msg.kind] = msg.payload
+                if msg.kind == "run_result":
+                    self._runs.appendleft({**msg.payload, "node": node, "session_id": msg.session_id})
+                elif msg.kind == "event":
+                    p = msg.payload
+                    self._events.appendleft({"node": node, "t_ns": str(msg.t_ns), "name": p.get("name"),
+                                             "reason": p.get("reason"), "details": p.get("details")})
                 if msg.kind == "health" and state["first_clock"] is None:
                     clock = msg.payload.get("clock", {})
                     state["first_clock"] = (clock.get("steps"), clock.get("stopped"))
@@ -187,10 +203,14 @@ class MonitorServer:
                 "nodes": nodes,
                 "clock": self._worst_offset(nodes),
                 "incidents": list(self._incidents),
+                "runs": list(self._runs),
+                "events": list(self._events),
                 "rejected": dict(self._rejected),
                 "limits": {"frame_rate_fps": MIN_FRAME_RATE, "clock_offset_ms": self._offset_limit_ms,
                            "pi_ms": 2 * self._offset_limit_ms, "reprojection_px": self._pose_limit_px,
-                           "camera_action_hwm_ms": WCET_MS["T1"]["camera_action"]},
+                           "camera_action_hwm_ms": WCET_MS["T1"]["camera_action"],
+                           "aiming_error_mm": self._aim_limit_mm, "galvo_age_ms": GALVO_STATUS_MAX_AGE_MS,
+                           "target_age_ms": self._laser_timeout_ms},
                 "session_file": self.session_file.name,
             }
 
@@ -224,6 +244,19 @@ class MonitorServer:
             synced, offset_ms = clock
             check("synced", synced, True, not synced)
             check("clock_offset_ms", abs(offset_ms), self._offset_limit_ms, abs(offset_ms) > self._offset_limit_ms)
+        aim = status.get("aiming_error_mm")                            # control (F-VLT-26)
+        if aim is not None:
+            check("aiming_error_mm", aim, self._aim_limit_mm, aim > self._aim_limit_mm)
+        galvo_age = (status.get("galvo") or {}).get("age_ms")           # control's view of the galvo (F-VLT-25)
+        if galvo_age is not None:
+            check("galvo_age_ms", galvo_age, GALVO_STATUS_MAX_AGE_MS, galvo_age > GALVO_STATUS_MAX_AGE_MS)
+        if status.get("target_age_ms") is not None:                     # galvo (F-VLT-10)
+            check("target_age_ms", status["target_age_ms"], self._laser_timeout_ms,
+                  status["target_age_ms"] > self._laser_timeout_ms)
+        if "underruns" in status:                                       # galvo (F-VLT-15)
+            check("underruns", status["underruns"], 0, status["underruns"] > 0)
+        overruns = sum(loop.get("overruns", 0) for loop in health.get("loops", {}).values())
+        check("overruns", overruns, 0, overruns > 0)                    # any periodic action (NF-VLT-33)
         hwm = health.get("loops", {}).get("camera_action", {}).get("wcet_hwm_ms")
         if hwm is not None:
             limit = WCET_MS["T1"]["camera_action"]
