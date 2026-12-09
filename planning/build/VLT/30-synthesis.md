@@ -2,9 +2,9 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 9
+revision: 10
 created: 2026-12-05T10:03
-updated: 2026-12-09T14:20
+updated: 2026-12-09T15:00
 input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
 feature: VLT
 git: yes
@@ -17,6 +17,8 @@ _Sections 13–16 of the MANIFEST document structure plus the slice log. Written
 _Scope of this revision: the control team's share of S1. That is the shared package `src/common/` (§11.8: every `common/` module except `camera_model`, `galvo_model` and `trace_pin`), plus `common/geometry.py`, its unit and contract tests and the project file `src/pyproject.toml`. The rest of S1 (ControlNode, Replay, integration with `CameraNodeSim` and `GalvoNodeSim`) follows in later blocks of this file. The camera team's standalone copies under `Camera_Node/common/` (branch `vlt/camera-synthesis`, PR #27) were reviewed on 2026-12-05 and serve as a reference only. Modules that match the concept are taken over (`messages`, `sequence`, `sim_clock`). The rest are rebuilt against §11, see the review findings below._
 
 _Scope of revision 3: the camera team's code (S1 camera part, S2 and S4 on `SimFrameSource`, branch `vlt/camera-synthesis`) moved into `src/` on this shared package, and two interface additions to `common/` approved by the control team (`ClockStatus.boottime()`, `RtLoop.run_paced()`). See *Camera code on the shared package* in §13 and the slice block *S1/S2/S4 camera part* below._
+
+_Scope of revision 10 onwards: the remaining control-node blocks on branch `vlt/control-node-remaining` (user, 2026-12-09, after PR #32 was merged): GalvoModel stand-in, EffectSupervisor, GalvoCalibration, the full ModeMachine, RunScorer, ChainStats, SessionRecorder. See *Control node, remaining blocks* in §13._
 
 _Scope of revision 8: the control node core of S1 on branch `vlt/initial_control_node_implementation` (user, 2026-12-09): ValidityGate, Triangulator, Predictor, TargetBuilder, an interim ModeMachine, ControlNode, Replay, a lockstep driver for the node simulators, a stand-in GalvoNodeSim, and OQ-18 option 1 (`calibration_valid`). See *Control node core, S1* in §13 and the slice block below. EffectSupervisor, GalvoCalibration, RunScorer, ChainStats, SessionRecorder, the full ModeMachine and GalvoModel follow in later blocks._
 
@@ -310,6 +312,26 @@ _Decided by the user on 2026-12-09: the galvo node is integrated through its mes
 | F-VLT-6/7/13/16/26/31/42, F-VLT-32/39 | — | EffectSupervisor, RunScorer, GalvoCalibration, SessionRecorder, ChainStats: next blocks |
 
 
+### Control node, remaining blocks (revision 10 onwards)
+
+_Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks on one new branch, slice by slice; **a stand-in GalvoModel** written by the control team until the laser team delivers theirs._
+
+**Design choices (stated, not silently picked — RULES §10.1)**
+
+| # | Point the concept leaves open | Choice for synthesis | Why |
+| --- | --- | --- | --- |
+| D-38 | GalvoModel is a laser-team module (§11.8) that does not exist yet | Control-team **stand-in** `common/galvo_model.py` with the §11 interface (`origin`, `params`, `envelope`, `angles`, `samples`, `beam`, `fit`). Standard XY-scanner geometry: frame origin on the second mirror's axis, z towards the aim point (§11.5), first mirror `spacing` before it; commanded → optical angle per axis `scale · a + offset`; `params` = frame rotation correction (3), spacing, scale x/y, offset x/y. Fit: Levenberg-damped Gauss–Newton on origin + params, residual = spot distance from the beam line, a weak prior towards the initial model for the near-degenerate directions (rotation vs. offset). DAC full scale ±8.9° optical and spacing 10 mm are **[estimated]** module constants until OQ-4's bench values. Extras beyond §11: `nominal(cube_size)`, `with_params`, `line_distance`; constructor `GalvoModel(origin, params, cube_size, aim)`. Its own `Ray` (same fields as CameraModel's) so the galvo node needs no OpenCV. | User decision; the galvo blocks need beam lines and a fit. The laser team replaces the file; the interface stays. |
+
+**Unit tests** — `src/tests/control/`
+
+| Module | Test | Input → expected | Requirement |
+| --- | --- | --- | --- |
+| `common/galvo_model.py` | `test_angles_then_beam_passes_through_point` | angles(p) → beam passes through p (≤ 1e-6 mm), nominal and perturbed model | F-VLT-5, F-VLT-13 |
+| | `test_envelope_inside_dac_range_and_clips` | cube envelope inside ±8.9°; a point far outside → clipped to the envelope | F-VLT-9, NF-VLT-32 |
+| | `test_samples` | 0 → 0; full scale → ±DAC_MAX; beyond → clipped; NaN → ValueError | F-VLT-15 |
+| | `test_fit_recovers_true_model_from_scan` | 27 §11.5 scan points commanded with the nominal model, spots from a perturbed 'true' galvo + 0.5 mm noise → RMS ≤ 1.5 mm (before > 10 mm), aim error with the fitted model ≤ 2 mm | F-VLT-13, NF-VLT-32 |
+| | `test_fit_needs_points` | < 6 points → ValueError | F-VLT-13 |
+
 ## Slice log
 
 <!-- One block per slice, in order. Written after the slice, never before. -->
@@ -456,6 +478,14 @@ _Decided by the user on 2026-12-09: the galvo node is integrated through its mes
 - **Changes:** `common/messages.py`: `Observation.calibration_valid` loses its default `True`; `sim/camera_node_sim.py` (camera-team module): sets `calibration_valid=True` (the simulated camera always holds its announced calibration); tests that build Observations by hand set it (`tests/camera/test_camera_contracts.py`, `tests/camera/test_camera_node_e2e.py`, `tests/control/helpers.py`). `camera/camera_node.py` already sets it per the §10 rule.
 - **Tests:** 156 run, OK with 1 expected failure — `python3 -m unittest discover -s src -t src -p "test_*.py"`.
 - **Commit:** `build(VLT): S1 calibration_valid required — synthesized from 20-concept.v7.md@2`.
+### Remaining blocks, 1 — GalvoModel stand-in
+
+- **Traces to:** F-VLT-5, F-VLT-9, F-VLT-13, F-VLT-15, NF-VLT-32 (stand-in, D-38).
+- **Decision by the user (2026-12-09):** stand-in GalvoModel; branch `vlt/control-node-remaining` from `main` after PR #32.
+- **Red → green:** `tests/control/test_galvo_model.py` (5) → `common/galvo_model.py`.
+- **Numbers:** nominal envelope −5.4 … 5.4° (x), −6.2 … 5.8° (y); fit on the 27-point scan with 0.5 mm spot noise: RMS 0.75 mm, aim error after the fit 0.25–1.0 mm (nominal model: 25 mm).
+- **Tests:** full runner green (see the commit).
+- **Open:** OQ-4 values (full scale, spacing) from the laser team; the laser team replaces the stand-in.
 
 ## 14. Synthesis Gap Analysis
 
