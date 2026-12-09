@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import unittest
+from typing import NamedTuple
 
 from common.galvo_model import GalvoModel
 from common.messages import MAX_LOOP_DATAGRAM_BYTES, GalvoStatus, MessageCodec, Purpose
@@ -71,70 +73,210 @@ class TargetBuilderTest(unittest.TestCase):
             self.tb.track(self.k, T0, T0, True, 1)
 
 
-def galvo(kill: bool) -> GalvoStatus:
-    return GalvoStatus("c" * 32, "b" * 64, 0, None, T0, False, "kill_switch" if kill else "not_armed",
-                       kill, T0, True, 0)
+def galvo(kill: bool = False, laser_on: bool = False, reason: str | None = None, synced: bool = True,
+          session: str = "c" * 32) -> GalvoStatus:
+    off = None if laser_on else (reason or ("kill_switch" if kill else "not_armed"))
+    return GalvoStatus(session, "b" * 64, 0, 7, T0 + 10 * MS, laser_on, off, kill, T0, synced, 0)
+
+
+class _Out(NamedTuple):
+    ok: bool
+    reason: str | None
+    model: object = None
+    residual_mm: float | None = 1.0
+
+
+class _Eff(NamedTuple):
+    alarm: str | None = None
+    watchdog_expired: bool = False
+
+
+OK, CHECK_FAIL, SCAN_FAIL = _Out(True, None), _Out(False, "check_error"), _Out(False, "residual")
 
 
 class ModeMachineTest(unittest.TestCase):
+    """Full rule set (block 4, D-48 … D-51): F-VLT-8/11/13/21/25/26/28/30/31/35/41/42."""
+
     def setUp(self) -> None:
         self.log = RecordingLog()
         self.mm = ModeMachine(control_config(), self.log)
         self.t = 0
+        self.cal_valid = True
 
-    def step(self, cams, ball=True, galvo_status=None, dt_ms=10):
+    def step(self, cams=(B, B, B), ball=True, g="default", dt_ms=10, t_applied=None, **kw):
+        """`g`: the galvo status, by default fresh with the laser on in the laser modes; its
+        t_applied_ns is this slot (the galvo has applied one of our targets) unless `t_applied`."""
         self.t += dt_ms * MS
-        return self.mm.step(Facts(T0 + self.t, self.t, True, dict(enumerate(cams)), ball, galvo_status))
+        g = galvo(laser_on=self.mm.mode in (Mode.CALIBRATING_GALVO, Mode.ARMING_CHECK, Mode.TRACKING)) \
+            if g == "default" else g
+        if g is not None:
+            g = dataclasses.replace(g, t_applied_ns=T0 + self.t if t_applied is None else t_applied)
+        kw.setdefault("galvo_cal_valid", self.cal_valid)
+        return self.mm.step(Facts(T0 + self.t, self.t, True, dict(enumerate(cams)), ball, g, **kw))
 
-    def arm(self):
-        self.assertIs(self.step((B, B, B)).mode, Mode.READY)
-        for _ in range(199):
-            self.assertIs(self.step((B, B, B)).mode, Mode.READY)
-        d = self.step((B, B, B))
-        self.assertIs(d.mode, Mode.TRACKING)
+    def to_check(self, laser: bool = True):
+        """READY, then ARMING_CHECK once ≥ 2 cameras have seen the ball for 2 s (seen in START counts)."""
+        for _ in range(201):
+            d = self.step()
+            if d.mode is Mode.ARMING_CHECK:
+                break
+            self.assertIs(d.mode, Mode.READY)
+        self.assertIs(d.mode, Mode.ARMING_CHECK)
+        self.assertEqual(self.mm.request, "start_check")
+        self.assertEqual((d.purpose, d.laser_allowed), (Purpose.CHECK, laser))
         return d
 
-    def test_start_ready_tracking(self) -> None:
-        self.assertIs(self.step((A, A, B)).mode, Mode.START)
+    def arm(self):
+        c = self.to_check()
+        d = self.step(check=OK)
+        self.assertIs(d.mode, Mode.TRACKING)
+        self.assertEqual(d.epoch, c.epoch + 1)
+        return d
+
+    def names(self):
+        return [e[0] for e in self.log.events]
+
+    def test_start_ready_check_tracking(self) -> None:
+        self.assertIs(self.step((A, A, B)).mode, Mode.START)                    # < 2 cameras
+        self.assertIs(self.step(g=None).mode, Mode.START)                        # no galvo status
+        self.assertIs(self.step(g=galvo(synced=False)).mode, Mode.START)
+        self.assertIs(self.step(g=dataclasses.replace(galvo(), applied_target_seq=None)).mode, Mode.START)
+        self.assertIs(self.step(g=galvo(), t_applied=T0).mode, Mode.START)      # applied before our start
         d = self.arm()
-        self.assertEqual((d.epoch, d.laser_allowed, d.purpose, d.degraded), (1, True, Purpose.TRACK, False))
-        names = [e[0] for e in self.log.events]
-        self.assertIn("armed", names)
-        self.assertEqual(names.count("mode_change"), 2)
+        self.assertEqual((d.epoch, d.laser_allowed, d.purpose, d.degraded), (2, True, Purpose.TRACK, False))
+        self.assertIn("armed", self.names())
+        self.assertEqual(self.names().count("mode_change"), 3)
+
+    def test_ready_needs_ball_seen_continuously(self) -> None:
+        self.step()
+        for _ in range(150):
+            self.step()
+        self.step((B, NB, NB))                                                   # interruption restarts the 2 s
+        for _ in range(200):
+            self.assertIs(self.step().mode, Mode.READY)
+        self.assertIs(self.step().mode, Mode.ARMING_CHECK)
+
+    def test_start_without_calibration_scans(self) -> None:
+        self.cal_valid = False
+        d = self.step()
+        self.assertEqual((d.mode, d.purpose, d.laser_allowed, d.epoch), (Mode.CALIBRATING_GALVO, Purpose.SCAN, True, 1))
+        self.assertEqual(self.mm.request, "start_scan")
+        self.cal_valid = True
+        self.assertIs(self.step(scan=OK).mode, Mode.READY)
+        self.assertEqual(self.mm.scan_failures, 0)
+
+    def test_failed_scan_retries_after_laser_off_then_safe(self) -> None:
+        self.cal_valid = False
+        self.step()
+        d = self.step(scan=SCAN_FAIL)
+        self.assertEqual((d.mode, d.laser_allowed, d.reason), (Mode.CALIBRATING_GALVO, False, "scan_restart"))
+        self.assertEqual(self.mm.request, "abort")
+        d = self.step(g=galvo(laser_on=True))                                    # still on: wait
+        self.assertFalse(d.laser_allowed)
+        d = self.step(g=galvo(laser_on=False))                                   # off: second attempt
+        self.assertEqual((self.mm.request, d.laser_allowed, d.epoch), ("start_scan", True, 2))
+        d = self.step(scan=_Out(False, "search_timeout"))
+        self.assertEqual((d.mode, d.reason), (Mode.SAFE, "galvo_scan_exhausted"))
+        self.assertIn("diagnostic", self.names())
+        for _ in range(300):                                                    # no further scan until restart
+            self.assertIs(self.step(g=galvo()).mode, Mode.SAFE)
+
+    def test_watchdog_expiry_fails_the_scan_not_an_alarm(self) -> None:
+        self.cal_valid = False
+        self.step()
+        d = self.step(effect=_Eff(watchdog_expired=True))
+        self.assertIs(d.mode, Mode.CALIBRATING_GALVO)
+        self.assertEqual(self.mm.scan_failures, 1)
+        self.assertFalse(d.latched)
+
+    def test_failed_check_starts_a_scan(self) -> None:
+        self.to_check()
+        d = self.step(check=CHECK_FAIL)
+        self.assertEqual((d.mode, d.laser_allowed), (Mode.CALIBRATING_GALVO, False))
+        self.assertIn("check_failed", self.names())
+        d = self.step(g=galvo(laser_on=False))
+        self.assertEqual((self.mm.request, d.laser_allowed), ("start_scan", True))
 
     def test_degraded_and_ball_loss(self) -> None:
-        self.arm()
+        e = self.arm().epoch
         d = self.step((B, B, NB))
         self.assertTrue(d.degraded and d.laser_allowed)
-        for _ in range(50):                                       # 0.5 s: only one camera sees the ball
+        for _ in range(50):                                                     # 0.5 s: only one camera sees it
             d = self.step((B, NB, NB))
             self.assertIs(d.mode, Mode.TRACKING)
             self.assertFalse(d.laser_allowed)
         d = self.step((B, B, NB))
         self.assertTrue(d.laser_allowed)
-        self.assertEqual(d.epoch, 1)                              # no re-arming
-        for _ in range(102):                                      # lost for more than 1 s
+        self.assertEqual(d.epoch, e)                                            # no re-arming
+        for _ in range(102):                                                    # lost for more than 1 s
             d = self.step((B, NB, NB))
-        self.assertIs(d.mode, Mode.SAFE)
-        self.assertEqual(self.mm.events[-1]["name"], "disarmed")
-        mm2 = ModeMachine(control_config())
-        self.mm = mm2
-        self.t = 0
+        self.assertEqual((d.mode, d.reason), (Mode.SAFE, "ball_lost"))
+        self.assertIn("disarmed", self.names())
+        self.mm, self.t = ModeMachine(control_config()), 0
         self.arm()
-        self.assertIs(self.step((B, A, A)).mode, Mode.SAFE)       # < 2 present → SAFE at once
+        self.assertEqual(self.step((B, A, A)).mode, Mode.SAFE)                  # < 2 present → SAFE at once
 
     def test_kill_switch_and_dry_run(self) -> None:
         self.arm()
-        d = self.step((B, B, B), galvo_status=galvo(True))
-        self.assertIs(d.mode, Mode.SAFE)
-        self.assertFalse(d.laser_allowed)
-        self.assertIs(self.step((B, B, B), galvo_status=galvo(True)).mode, Mode.SAFE)
-        self.assertIs(self.step((B, B, B), galvo_status=galvo(False)).mode, Mode.READY)
-        self.mm = ModeMachine(control_config(dry_run="laser_disabled"))
-        self.t = 0
-        d = self.arm()
-        self.assertFalse(d.laser_allowed)
-        self.assertEqual(d.reason, "dry_run_laser")
+        d = self.step(g=galvo(kill=True))
+        self.assertEqual((d.mode, d.laser_allowed), (Mode.SAFE, False))
+        self.assertIs(self.step(g=galvo(kill=True)).mode, Mode.SAFE)
+        self.assertIs(self.step(g=galvo()).mode, Mode.READY)                     # released, not latched
+        for dry, why in (("laser_disabled", "dry_run_laser"), ("galvo_disabled", "dry_run_galvo")):
+            self.mm, self.t, self.cal_valid = ModeMachine(control_config(dry_run=dry)), 0, False
+            self.to_check(laser=False)                                           # no calibration: no scan
+            d = self.step()                                                      # check skipped (D-51)
+            self.assertEqual((d.mode, d.laser_allowed, d.reason), (Mode.TRACKING, False, why))
+
+    def test_kill_held_at_start_stays_unarmed(self) -> None:
+        for _ in range(10):
+            d = self.step(g=galvo(kill=True))
+        self.assertEqual((d.mode, d.reason), (Mode.START, "kill_switch"))
+
+    def test_alarm_latches_until_kill_cycled(self) -> None:
+        self.arm()
+        d = self.step(effect=_Eff(alarm="aiming_error"))
+        self.assertEqual((d.mode, d.latched, d.reason), (Mode.SAFE, True, "latched"))
+        for _ in range(50):
+            self.assertIs(self.step(g=galvo()).mode, Mode.SAFE)                  # faults gone, still latched
+        self.step(g=galvo(kill=True))
+        d = self.step(g=galvo())
+        self.assertFalse(d.latched)
+        self.assertIs(d.mode, Mode.READY)
+        self.assertIn("latch_cleared", self.names())
+
+    def test_watchdog_while_tracking_is_an_alarm(self) -> None:
+        self.arm()
+        d = self.step(effect=_Eff(watchdog_expired=True))
+        self.assertEqual((d.mode, d.latched), (Mode.SAFE, True))
+
+    def test_three_faults_in_window_latch(self) -> None:
+        for i in range(3):
+            self.arm()
+            d = self.step(g=galvo(kill=True))
+            self.assertEqual(d.latched, i == 2, i)
+            if i < 2:
+                self.assertIs(self.step(g=galvo()).mode, Mode.READY)
+        self.assertIs(self.step(g=galvo()).mode, Mode.SAFE)
+
+    def test_galvo_faults(self) -> None:
+        self.arm()
+        self.assertEqual(self.step(g=galvo(reason="timeout")).reason, "galvo_timeout")      # target timeout
+        self.mm, self.t = ModeMachine(control_config()), 0
+        self.step(galvo_new_session=True)                                       # the galvo's first session
+        self.arm()
+        self.assertEqual(self.step(g=galvo(laser_on=True, session="d" * 32), galvo_new_session=True).reason,
+                         "galvo_restart")
+        self.mm, self.t = ModeMachine(control_config()), 0
+        self.step(galvo_new_session=True)                                       # first session: not a restart
+        self.arm()
+        self.assertEqual(self.step(g=None).reason, "galvo_status_lost")
+        self.mm, self.t = ModeMachine(control_config()), 0
+        self.arm()
+        self.assertEqual(self.step(g=galvo(laser_on=True, synced=False)).reason, "galvo_unsynced")
+        self.mm, self.t = ModeMachine(control_config()), 0
+        self.arm()
+        self.assertEqual(self.step(g=galvo(reason="link_error")).reason, "galvo_link_error")   # F-VLT-15
 
 
 if __name__ == "__main__":

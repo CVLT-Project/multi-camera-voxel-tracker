@@ -81,6 +81,27 @@ class GalvoModel:
         s = NOMINAL_FULL_SCALE_RAD
         return cls(origin, look_at(origin, aim), (signs[0] * s, signs[1] * s), (0.0, 0.0), spacing_mm, cube_size)
 
+    def to_dict(self) -> dict:
+        """Parameters for the `galvo_calibration` file (§10)."""
+        return {"origin_mm": list(self.origin), "rotation": [list(map(float, r)) for r in self.R],
+                "scale_rad": list(self.scale), "offset_rad": list(self.offset), "mirror_spacing_mm": self.spacing,
+                "cube_size_mm": list(self.cube_size), "envelope": list(self.envelope)}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "GalvoModel":
+        """Inverse of to_dict; ValueError on a malformed or non-physical entry."""
+        try:
+            R = np.asarray(d["rotation"], float).reshape(3, 3)
+            m = cls(tuple(d["origin_mm"]), R, tuple(d["scale_rad"]), tuple(d["offset_rad"]),   # type: ignore[arg-type]
+                    float(d["mirror_spacing_mm"]), tuple(d["cube_size_mm"]))                  # type: ignore[arg-type]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"galvo model: {exc}") from None
+        values = [*m.origin, *m.R.ravel(), *m.scale, *m.offset, m.spacing]
+        if not all(math.isfinite(v) for v in values) or not np.allclose(m.R @ m.R.T, np.eye(3), atol=1e-6) \
+                or abs(m.scale[0]) < 1e-6 or abs(m.scale[1]) < 1e-6:
+            raise ValueError("galvo model: non-physical parameters")
+        return m
+
     @property
     def params(self) -> np.ndarray:
         """origin (3), scale (2), offset (2) — the fitted values besides the rotation."""

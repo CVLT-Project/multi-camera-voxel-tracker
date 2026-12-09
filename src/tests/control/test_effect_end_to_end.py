@@ -26,17 +26,24 @@ class EffectEndToEndTest(unittest.TestCase):
         self.cfg = control_config()
         self.setup, _ = setup_and_cals(self.cfg)
 
-    def run_world(self, truth: GalvoModel | None = None, seconds: float = 6.0, enabled: bool = True):
+    def run_world(self, seconds: float = 6.0, on_tracking=None):
+        """`on_tracking(rig)`: changes the physical galvo or the scene once tracking has started (after
+        the arming check, block 4) — a galvo knocked or a spot hidden while armed."""
         sc = held_swing(self.setup.revision, t0_ns=T0_NS + HOLD_NS, duration_s=seconds)
         w = build_world(self.cfg, self.setup, transport="memory", scenario=sc, cameras=(0, 1, 2),
                         camera_factory=noisy(0.5), start_before_ns=HOLD_NS)
-        rig = LaserRig(w.galvo, sc, CUBE, self.cfg.get("ball_radius_mm"), truth=truth)
-        rig.enabled = enabled
-        for cam in w.cameras:
-            cam.spot_source = rig
-        rec = []
+        rec, done = [], []
+
+        def after(who, now):
+            if who is not w.driver:
+                return
+            rec.append(w.control.last)
+            if on_tracking is not None and not done and w.control.last.decision.mode.value == "TRACKING":
+                done.append(True)
+                on_tracking(w.rig)
+
         ls = Lockstep(w.clock, w.participants())
-        ls.after.append(lambda who, now: rec.append(w.control.last) if who is w.driver else None)
+        ls.after.append(after)
         ls.run(sc.t0_ns + int(seconds * 1000) * MS)
         w.close()
         return w, rec
@@ -62,27 +69,33 @@ class EffectEndToEndTest(unittest.TestCase):
         self.assertEqual(w.control.counts["run_completed"] + w.control.counts["run_aborted"], 0)
 
     def test_misaimed_galvo_raises_aiming_error_alarm(self) -> None:
-        n = GalvoModel.nominal(CUBE)
-        truth = GalvoModel(n.origin, n.R, n.scale, (0.03, 0.0), n.spacing, CUBE)    # ≈ 1.7° offset: ≈ 80 mm off
-        w, rec = self.run_world(truth=truth, seconds=3.0)
+        def knock(rig):                                                          # ≈ 1.7° offset: ≈ 80 mm off
+            n = rig.truth
+            rig.truth = GalvoModel(n.origin, n.R, n.scale, (n.offset[0] + 0.03, n.offset[1]), n.spacing, CUBE)
+        w, rec = self.run_world(seconds=3.0, on_tracking=knock)
         alarms = [i for i, r in enumerate(rec) if r.effect.alarm == "aiming_error"]
         tracking = [i for i, r in enumerate(rec) if r.decision.mode.value == "TRACKING"]
         self.assertTrue(alarms)
         delay_ms = (alarms[0] - tracking[0]) * 10
         self.assertGreaterEqual(delay_ms, 500)                                   # persistence: 500 ms
         self.assertLessEqual(delay_ms, 600)                                      # T6: decided within 600 ms
-        # without ModeMachine acting yet, tracking goes on: the swinging ball sometimes crosses the
-        # misaimed beam, a measured error ≤ 50 mm ends the episode (F-VLT-26) and a new one starts
-        self.assertGreaterEqual(w.control.counts["alarm_aiming_error"], 1)
+        safe = [r for r in rec[alarms[0]:] if r.decision.mode.value == "SAFE"]
+        self.assertTrue(safe and safe[0].decision.latched)                       # F-VLT-21: alarm latches
+        self.assertIs(rec[alarms[0]].decision.mode.value, "SAFE")                 # same slot (T6 ≤ 600 ms)
+        self.assertFalse(rec[-1].target.laser_on)
 
     def test_no_spot_expires_the_watchdog(self) -> None:
-        w, rec = self.run_world(seconds=3.0, enabled=False)
+        def cover(rig):
+            rig.enabled = False
+        w, rec = self.run_world(seconds=3.0, on_tracking=cover)
         tracking = [i for i, r in enumerate(rec) if r.decision.mode.value == "TRACKING"]
         expired = [i for i, r in enumerate(rec) if r.effect.watchdog_expired]
         self.assertTrue(expired)
         self.assertLessEqual((expired[0] - tracking[0]) * 10, 600)               # F-VLT-42: 500 ms + one slot + status
         self.assertGreaterEqual((expired[0] - tracking[0]) * 10, 500)
         self.assertEqual(w.control.counts["effect_watchdog_expired"], 1)
+        self.assertEqual(rec[expired[0]].decision.mode.value, "SAFE")             # F-VLT-42 while tracking: alarm
+        self.assertTrue(rec[expired[0]].decision.latched)
 
 
 if __name__ == "__main__":

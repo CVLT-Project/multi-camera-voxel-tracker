@@ -61,7 +61,7 @@ def _inside_disc(o: Observation) -> bool:
 
 
 class EffectSupervisor:
-    def __init__(self, config: Config, cameras: dict[int, CameraModel], galvo: GalvoModel, cube: CubeGeometry,
+    def __init__(self, config: Config, cameras: dict[int, CameraModel], galvo: GalvoModel | None, cube: CubeGeometry,
                  clock: Any) -> None:
         self.cameras = cameras                      # shared with the Triangulator (updated on new calibrations)
         self.galvo = galvo
@@ -138,7 +138,7 @@ class EffectSupervisor:
         does not run; it starts at the first located spot, at the latest when the search ends."""
         spot, n_spot, t_spot = self._spot(usable, ball)
         err: Mm | None = None
-        if spot is not None and ball is not None and spot != self.galvo.origin:
+        if spot is not None and ball is not None and self.galvo is not None and spot != self.galvo.origin:
             err = CubeGeometry.point_line_distance(ball.position, self.galvo.origin, spot)
         t_update = ball.t_fuse if ball is not None else max((o.t_exposure_ns for o in usable.values()), default=0)
         hit = ball is not None and self._hit(usable, t_update)

@@ -65,6 +65,32 @@ class SetupIdentityTest(unittest.TestCase):
         other_session = self.calibration(session_id="f" * 32)
         self.assertEqual(SetupIdentity.calibration_id(other_session), cal_id)   # content, not session
 
+    def test_store_and_load_galvo_calibration(self) -> None:
+        """v8: the galvo model, control node only (§10 galvo_calibration)."""
+        from common.galvo_model import GalvoModel
+        path = self.dir / "galvo_calibration.json"
+        self.assertIsNone(self.ident.load_galvo_calibration(path))                # missing → None
+        m = GalvoModel.nominal((400.0, 400.0, 400.0))
+        cal_id = self.ident.store(path, m, points=56, residual_mm=0.23, created_ns=5)
+        self.assertRegex(cal_id, re.compile(r"^[0-9a-f]{64}$"))
+        loaded = self.ident.load_galvo_calibration(path)
+        self.assertEqual(loaded.command((100.0, 300.0, 0.0)), m.command((100.0, 300.0, 0.0)))
+        obj = json.loads(path.read_text())
+        self.assertEqual((obj["points"], obj["residual_mm"]), (56, 0.23))
+        obj["model"]["offset_rad"][0] += 0.01                                   # altered
+        path.write_text(json.dumps(obj))
+        with self.assertRaises(SetupError):
+            self.ident.load_galvo_calibration(path)
+        data = tomllib.loads((self.dir / "config_valid.toml").read_text())
+        data["ball_radius_mm"] = 21.0                                           # another setup
+        other = self.identity("control", Config.parse(data, "control"))
+        other.store(path, m)
+        with self.assertRaises(SetupError):
+            self.ident.load_galvo_calibration(path)
+        path.write_text("{")
+        with self.assertRaises(SetupError):
+            self.ident.load_galvo_calibration(path)
+
     def test_load_rejects(self) -> None:
         path = self.dir / "camera1.json"
         good = self.calibration()

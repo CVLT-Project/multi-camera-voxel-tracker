@@ -30,6 +30,7 @@ from common.node_health import NodeHealth
 from common.types import Ns
 from common.udp_link import StateLink
 from control.effect_supervisor import Effect, EffectSupervisor
+from control.galvo_calibration import GalvoCalibration, ScanOutcome
 from control.mode_machine import Decision, Facts, Mode, ModeMachine
 from control.predictor import Kinematic, Predictor
 from control.run_scorer import RunResult, RunScorer
@@ -38,6 +39,7 @@ from control.triangulator import Fix, Triangulator
 from control.validity_gate import GateResult, ValidityGate
 
 HEALTH_PERIOD_NS = 1_000_000_000
+GALVO_STATUS_MAX_AGE_NS = 100_000_000      # two status periods (F-VLT-25: ≤ 50 ms); older → status lost (D-50)
 _CONFIGURATION = {"none": "normal", "laser_disabled": "dry_run_laser", "galvo_disabled": "dry_run_galvo"}
 
 
@@ -64,7 +66,10 @@ def _vec(v) -> list[float]:
 
 class ControlNode:
     def __init__(self, config: Config, setup: Any, clock: Any, links: ControlLinks, log: Any, monitor: Any,
-                 session_id: str, health: NodeHealth | None = None) -> None:
+                 session_id: str, health: NodeHealth | None = None, galvo_calibration_path: Any = None,
+                 galvo_model: GalvoModel | None = None) -> None:
+        """`galvo_calibration_path`: the stored galvo model (loaded at start, written after a passed
+        scan); `galvo_model`: a model given directly (simulations), used when no file is given."""
         self.config = config
         self.setup_revision: str = setup.revision
         self.clock = clock
@@ -77,8 +82,13 @@ class ControlNode:
         cube = CubeGeometry(config.get("cube_size_mm"))
         self.gate = ValidityGate(config, self.setup_revision)
         self.triangulator = Triangulator({}, cube, config.get("plausibility_px"))
-        self.galvo_model = GalvoModel.nominal(cube.size)     # D-38 stand-in; GalvoCalibration replaces it
+        self.setup = setup
+        self._cal_path = galvo_calibration_path
+        self.galvo_model: GalvoModel | None = galvo_model
+        self._load_galvo_calibration()
         self.effect = EffectSupervisor(config, self.triangulator.cameras, self.galvo_model, cube, clock)
+        self.calibration = GalvoCalibration(config, cube, self.galvo_model)
+        self._scan_dwell_ms = int(config.get("fusion_period_ms")) + 2
         self._alarm: str | None = None
         self.runs = RunScorer(config)
         self._run_id = 0
@@ -96,6 +106,7 @@ class ControlNode:
         self._last_health_mono: int | None = None
         self.galvo_status: GalvoStatus | None = None
         self._galvo_rx_mono: int | None = None
+        self._galvo_new_session = False
         self.rejected: Counter[str] = Counter()
         self.counts: Counter[str] = Counter()
         self.last: SlotResult | None = None
@@ -124,6 +135,7 @@ class ControlNode:
                     self.triangulator.set_camera(cal.camera_id, CameraModel(cal))
             else:
                 self.rejected["calibration_refused"] += 1
+        self._galvo_new_session = "galvo" in gal_res.new_sessions
         status = gal_res.latest.get("galvo")
         if status is not None:
             self.galvo_status = status
@@ -145,15 +157,22 @@ class ControlNode:
         if fix is not None:
             self.predictor.update(fix)
             self._t_source = min(gate.usable[c].t_exposure_ns for c in fix.cameras)
-        effect = self.effect.evaluate(gate.usable, fix, self.modes.mode)
+        effect = self.effect.evaluate(gate.usable, fix, self.modes.mode, searching=self.calibration.searching())
         self._effect_events(effect)
+        _, outcome = self.calibration.step(t_slot, effect.spot, effect.spot_cameras, effect.t_spot,
+                                           None if fix is None else fix.position, self.effect.laser_on)
         t_place = self.builder.place_time(t_slot)
         k = self.predictor.predict(t_place)
         ball_state = (k is not None and self._t_source is not None
                       and t_place - self._t_source < self._horizon_ns)
 
-        decision = self.modes.step(Facts(t=t_slot, mono=self.clock.mono(), setup_valid=True,
-                                         cams=gate.status, ball_state=ball_state, galvo=self.galvo_status))
+        scanning = self.modes.mode is Mode.CALIBRATING_GALVO
+        decision = self.modes.step(Facts(
+            t=t_slot, mono=self.clock.mono(), setup_valid=True, cams=gate.status, ball_state=ball_state,
+            galvo=self._fresh_galvo(), galvo_cal_valid=self.galvo_model is not None,
+            galvo_new_session=self._galvo_new_session, effect=effect,
+            scan=outcome if scanning else None, check=None if scanning else outcome))
+        self._calibration_request(t_slot, outcome if scanning else None, None if fix is None else fix.position)
         if decision.epoch != self._epoch_seen:            # new arming: start the filter afresh (§11 Predictor)
             self._epoch_seen = decision.epoch
             self.predictor.reset()
@@ -162,7 +181,11 @@ class ControlNode:
             k, ball_state = None, False
 
         target: Target | None = None
-        if decision.purpose is Purpose.TRACK and ball_state:
+        cmd = self.calibration.command
+        if decision.purpose in (Purpose.SCAN, Purpose.CHECK) and cmd is not None:
+            target = self.builder.static(cmd, t_slot, decision.purpose, decision.laser_allowed, decision.epoch,
+                                         self._scan_dwell_ms)
+        elif decision.purpose is Purpose.TRACK and ball_state:
             target = self.builder.track(k, t_slot, self._t_source, decision.laser_allowed, decision.epoch)
         if target is None:
             target = self.builder.idle(t_slot, decision.epoch)
@@ -171,6 +194,44 @@ class ControlNode:
         self._score(t_slot, k if ball_state else None, effect, decision)
         self.last = SlotResult(slot, t_slot, gate, fix, k if ball_state else None, decision, target, effect)
         self._push(t_slot, t_start, received, discarded, gate, fix, k if ball_state else None, decision, target)
+
+    # ---- galvo calibration (F-VLT-13/31, v8) ---------------------------------------------
+    def _load_galvo_calibration(self) -> None:
+        if self._cal_path is None:
+            return
+        from common.setup_identity import SetupError
+        try:
+            self.galvo_model = self.setup.load_galvo_calibration(self._cal_path)
+        except SetupError as exc:
+            self.galvo_model = None
+            self._event("diagnostic", "galvo_calibration_invalid", {"file": exc.file, "detail": exc.reason})
+
+    def _use_model(self, model: GalvoModel | None) -> None:
+        self.galvo_model = model
+        self.builder.model = model
+        self.effect.galvo = model
+        self.calibration.current = model
+
+    def _calibration_request(self, t_slot: Ns, scan: ScanOutcome | None, ball: Any) -> None:
+        """Acts on a passed scan (store, swap) and on ModeMachine's request of this slot."""
+        if scan is not None and scan.ok and scan.model is not None:
+            self._use_model(scan.model)
+            if self._cal_path is not None:
+                cal_id = self.setup.store(self._cal_path, scan.model, points=len(self.calibration.points),
+                                          residual_mm=scan.residual_mm, created_ns=t_slot)
+                self._event("galvo_calibration_stored", None, {"calibration_id": cal_id})
+        req = self.modes.request
+        if req == "abort":
+            self.calibration.abort()
+        elif req == "start_scan":
+            self.calibration.start_scan(t_slot)
+        elif req == "start_check":
+            self.calibration.start_check(t_slot, ball)
+
+    def _fresh_galvo(self) -> GalvoStatus | None:
+        if self.galvo_status is None or self._galvo_rx_mono is None:
+            return None
+        return self.galvo_status if self.clock.mono() - self._galvo_rx_mono <= GALVO_STATUS_MAX_AGE_NS else None
 
     def _effect_events(self, effect: Effect) -> None:
         """Alarms and the watchdog expiry are logged and pushed once each (F-VLT-29); acting on them is
@@ -259,7 +320,8 @@ class ControlNode:
             "mode": decision.mode.value, "degraded": decision.degraded, "configuration": self._configuration,
             "recording": self._recording, "armed": decision.mode is Mode.TRACKING, "arm_epoch": decision.epoch,
             "laser_request": target.laser_on, "not_armed_reason": decision.reason,
-            "latch": None, "camera_status": cams,
+            "latch": "latched" if decision.latched else None, "camera_status": cams,
+            "scan_attempts_failed": self.modes.scan_failures,
             "aiming_error_mm": None if self.last is None or self.last.effect is None
             or self.last.effect.aiming_error_mm is None else round(self.last.effect.aiming_error_mm, 2),
             "hit_rate_run": None if self.runs.hit_rate() is None else round(self.runs.hit_rate(), 4),
@@ -295,6 +357,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--marker-map", type=Path, default=cfg_dir / "marker_map_400mm.json")
     ap.add_argument("--profile", type=Path, default=cfg_dir / "camera_profile.json")
     ap.add_argument("--log-dir", type=Path, default=Path("logs"))
+    ap.add_argument("--galvo-calibration", type=Path, default=Path("data") / "galvo_calibration.json",
+                    help="stored galvo model: loaded at start, written after a passed scan (v8)")
     ap.add_argument("--sim", action="store_true",
                     help="S1 world on one PC: CameraNodeSim (one camera) + stand-in GalvoNodeSim, SimClock")
     ap.add_argument("--seconds", type=float, default=60.0, help="--sim: length of the run")
@@ -347,7 +411,8 @@ def main(argv: list[str] | None = None) -> int:
     session_id = secrets.token_hex(16)
     log = EventLog(args.log_dir / "control.jsonl", clock, max_mb=cfg.get("log_max_mb"))
     monitor = MonitorLink(cfg, "control", clock, session_id)
-    node = ControlNode(cfg, setup, clock, links, log, monitor, session_id, NodeHealth(clock, setup.revision))
+    node = ControlNode(cfg, setup, clock, links, log, monitor, session_id, NodeHealth(clock, setup.revision),
+                       galvo_calibration_path=args.galvo_calibration)
     node.trace_pin = TracePin(cfg.get("trace_pin"), clock=clock) if cfg.get("trace_pin") is not None else None
     try:
         node.run()

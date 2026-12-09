@@ -141,6 +141,11 @@ class GalvoCalibration:
     def _set(self, t: Ns, c: tuple[float, float]) -> None:
         self._cmd, self._t_cmd, self._frames = self._limit(c), t, []
 
+    @property
+    def command(self) -> tuple[float, float] | None:
+        """The mirror command currently requested (None when idle)."""
+        return self._cmd if self.phase is not ScanPhase.IDLE else None
+
     def searching(self) -> bool:
         return self.phase is ScanPhase.SEARCH
 
