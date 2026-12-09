@@ -15,10 +15,11 @@ from typing import Any
 import cv2
 import numpy as np
 
-from camera.calibrator import CalibrationFailed, Calibrator, detect_markers_debug
+from camera.calibrator import CalibrationFailed, Calibrator, _aruco_detector, detect_markers_debug
 from camera.detector import Detection, Detector
 from camera.frame_source import Frame, FrameSource
 from camera.marker_map import MarkerMap
+from camera.monitor_image_worker import MonitorImageWorker
 from camera.pose_checker import PoseCheckWorker, PoseChecker
 from common.camera_model import CameraModel
 from common.clock_status import ClockStatus
@@ -63,6 +64,7 @@ class CameraNode:
         verbose: bool = False,
         dump_obs_path: Path | None = None,
         debug_markers: bool = False,
+        use_image_worker: bool = False,
     ) -> None:
         self.config = config
         self.setup = setup
@@ -143,6 +145,13 @@ class CameraNode:
         img_rate = float(config.get("monitor_image_rate_hz"))
         self._image_period_ns = int(1_000_000_000 / img_rate) if img_rate > 0 else 0
         self._monitor_w, self._monitor_h = [int(x) for x in config.get("monitor_image_size")]
+        # DEBUG BRANCH: the preview JPEG (12-14 ms on a Pi 3) is made in a thread, not in camera_action.
+        # Its marker overlay uses its own ArUco detector: the calibrator's is used by the loop.
+        self._preview_aruco = _aruco_detector()
+        self._image_worker: MonitorImageWorker | None = (
+            MonitorImageWorker(self._render_monitor_image, avoid_cpu=3)
+            if use_image_worker and self._image_period_ns > 0 else None
+        )
 
     def _record_event(self, kind: str, **fields: Any) -> None:
         self.log.event(kind, **fields)
@@ -294,7 +303,7 @@ class CameraNode:
         """Draw live ArUco marker boxes, IDs, plane counts, and luma HUD on the monitor preview."""
         if self._cached_marker_debug is None or (now_mono - self._last_marker_debug_mono >= 1_000_000_000):
             self._last_marker_debug_mono = now_mono
-            info = detect_markers_debug(image, self.marker_map, self.calibrator._detector)
+            info = detect_markers_debug(image, self.marker_map, self._preview_aruco)
             self._cached_marker_debug = info
             if self.debug_markers or self.verbose:
                 pc = info["plane_counts"]
@@ -328,9 +337,9 @@ class CameraNode:
         pc = info["plane_counts"]
         ids_str = ",".join(str(x) for x in sorted(info["matched_ids"])) or "none"
         line1 = f"IDs:[{ids_str}] fl:{pc.get('floor',0)} fx:{pc.get('far_x',0)} fy:{pc.get('far_y',0)}"
-        exp_us = getattr(self.frame_source, "_locked_exposure_us", 0)
         gain = getattr(self.frame_source, "_locked_gain", 0.0)
-        rms_part = f" rms:{self._last_cal_rms_px:.2f}px" if self._last_cal_rms_px is not None else ""
+        rms_px = self._last_cal_rms_px
+        rms_part = f" rms:{rms_px:.2f}px" if rms_px is not None else ""
         line2 = f"rej:{info['rejected_count']} Y:{info['luma_mean']:.0f}/{info['luma_p95']:.0f} g:{gain:.1f}{rms_part}"
         h_img = bgr.shape[0]
         cv2.rectangle(bgr, (0, h_img - 28), (bgr.shape[1], h_img), (15, 15, 20), -1)
@@ -344,14 +353,22 @@ class CameraNode:
         if now_mono - self._last_image_push_mono < self._image_period_ns:
             return
         self._last_image_push_mono = now_mono
+        job = (frame_seq, t_exp_ns, image, det, (not self.calibrated) or self.debug_markers, now_mono)
+        if self._image_worker is not None:
+            self._image_worker.submit(job)       # frame images are fresh arrays per capture: no copy needed
+        else:
+            self._render_monitor_image(job)
 
+    def _render_monitor_image(self, job: tuple) -> None:
+        """Scale, annotate, JPEG-encode and push one preview (in the image worker thread when it runs)."""
+        frame_seq, t_exp_ns, image, det, show_markers, now_mono = job
         h, w = image.shape[:2]
         tw = min(self._monitor_w, w)
         th = min(self._monitor_h, h)
         resized = cv2.resize(image, (tw, th), interpolation=cv2.INTER_AREA)
         sx, sy = tw / float(w), th / float(h)
         bgr = cv2.cvtColor(resized, cv2.COLOR_RGB2BGR)
-        if not self.calibrated or self.debug_markers:
+        if show_markers:
             self._draw_marker_debug(bgr, sx, sy, image, now_mono)
 
         ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
@@ -544,6 +561,8 @@ class CameraNode:
             self._dump_obs_fh = None
         if self._pose_worker is not None:
             self._pose_worker.close()
+        if self._image_worker is not None:
+            self._image_worker.close()
         if hasattr(self.frame_source, "close"):
             self.frame_source.close()
         if hasattr(self.trace_pin, "close"):
@@ -664,6 +683,7 @@ def main(argv: list[str] | None = None) -> int:
         trace_pin=trace,
         camera_id=cam_id,
         use_pose_worker=use_worker,
+        use_image_worker=use_worker,
         calibration_out_path=args.log_dir / f"camera{cam_id}_calibration.json",
         save_images_dir=save_dir,
         verbose=args.verbose,

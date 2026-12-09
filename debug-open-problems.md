@@ -67,8 +67,9 @@ Status: **fixed in branch** = code is on this branch (not pushed, not reviewed) 
   - Pass log at 100 fps: median pass 4.93 ms, and 95.6 % of passes exceed the 4 ms camera action budget (T1 step 2). Detection takes 3.71 ms on average (5.0 ms at threshold 70).
   - The monitor image (JPEG) takes 12–14 ms in the loop at 5 Hz, and causes most passes over 10 ms. The first pass after calibration took 75 ms.
 - **Fix in branch:** `capture.sensor_frame_rate_hz` in the camera profile sets the sensor rate within the profile's 80–120 fps (default unchanged at 120).
+- **Monitor image moved out of the loop (in branch, not yet measured on the Pi):** `src/camera/monitor_image_worker.py` scales, annotates and JPEG-encodes the preview in a background thread. The loop only hands over the newest frame and never waits. The thread is created before the loop switches to SCHED_FIFO and stays off the loop's core 3, so it can't hold the GIL while the loop waits for it. It's used on the real camera; simulation and tests keep the inline path. The Windows test run shows the same results as without the change. The tests on the Pi and the frame-rate measurement are still to do.
 - **Possible solutions:**
-  1. Encode the monitor image outside the real-time loop (worker thread or process).
+  1. Encode the monitor image outside the real-time loop (now in branch, see above; measure it).
   2. Use a region of interest around the last ball position, the scalability lever in the concept.
   3. Make the sensor rate an official profile value (100 fps) in ADR-VLT-020.
   4. Review the 4 ms budget against measured Pi 3 timings.
