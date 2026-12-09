@@ -1,0 +1,83 @@
+"""EffectSupervisor in the running control node, with a simulated laser spot (LaserRig, D-39).
+
+Three control test-double cameras (σ 0.5 px) → ControlNode → stand-in GalvoNodeSim; the LaserRig
+turns the galvo's applied target into a spot on the ball or a wall, which the cameras then see.
+"""
+
+from __future__ import annotations
+
+import unittest
+
+import numpy as np
+
+from common.galvo_model import P_OX, GalvoModel
+from sim.laser_rig import LaserRig
+from sim.lockstep import Lockstep
+from sim.s1_world import T0_NS, build_world, held_swing
+from tests.control.helpers import MS, control_config, setup_and_cals
+from tests.control.synthetic_cameras import noisy
+
+HOLD_NS = 3_000_000_000
+CUBE = (400.0, 400.0, 400.0)
+
+
+class EffectEndToEndTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.cfg = control_config()
+        self.setup, _ = setup_and_cals(self.cfg)
+
+    def run_world(self, truth: GalvoModel | None = None, seconds: float = 6.0, enabled: bool = True):
+        sc = held_swing(self.setup.revision, t0_ns=T0_NS + HOLD_NS, duration_s=seconds)
+        w = build_world(self.cfg, self.setup, transport="memory", scenario=sc, cameras=(0, 1, 2),
+                        camera_factory=noisy(0.5), start_before_ns=HOLD_NS)
+        rig = LaserRig(w.galvo, sc, CUBE, self.cfg.get("ball_radius_mm"), truth=truth)
+        rig.enabled = enabled
+        for cam in w.cameras:
+            cam.spot_source = rig
+        rec = []
+        ls = Lockstep(w.clock, w.participants())
+        ls.after.append(lambda who, now: rec.append(w.control.last) if who is w.driver else None)
+        ls.run(sc.t0_ns + int(seconds * 1000) * MS)
+        w.close()
+        return w, rec
+
+    def test_tracking_measures_small_error_and_hits(self) -> None:
+        w, rec = self.run_world()
+        on = [r for r in rec if r.decision.mode.value == "TRACKING" and w.control.effect.laser_on]
+        tracked = [r for r in rec if r.decision.mode.value == "TRACKING"][50:]   # after 0.5 s of tracking
+        errs = [r.effect.aiming_error_mm for r in tracked if r.effect.aiming_error_mm is not None]
+        self.assertTrue(on)
+        self.assertGreater(len(errs), 0.8 * len(tracked))                       # measurable most of the time
+        self.assertLess(float(np.percentile(errs, 95)), 10.0)                   # NF-VLT-35 joint error ≤ 18 mm p95
+        hits = sum(r.effect.hit for r in tracked)
+        self.assertGreater(hits, 0.8 * len(tracked))
+        self.assertTrue(all(r.effect.alarm is None and not r.effect.watchdog_expired for r in rec))
+        self.assertEqual(w.control.counts["effect_watchdog_expired"], 0)
+
+    def test_misaimed_galvo_raises_aiming_error_alarm(self) -> None:
+        p = GalvoModel.nominal(CUBE).params.copy()
+        p[P_OX] = 0.03                                                           # ≈ 1.7° offset: ≈ 80 mm off
+        truth = GalvoModel.nominal(CUBE).with_params(GalvoModel.nominal(CUBE).origin, p)
+        w, rec = self.run_world(truth=truth, seconds=3.0)
+        alarms = [i for i, r in enumerate(rec) if r.effect.alarm == "aiming_error"]
+        tracking = [i for i, r in enumerate(rec) if r.decision.mode.value == "TRACKING"]
+        self.assertTrue(alarms)
+        delay_ms = (alarms[0] - tracking[0]) * 10
+        self.assertGreaterEqual(delay_ms, 500)                                   # persistence: 500 ms
+        self.assertLessEqual(delay_ms, 600)                                      # T6: decided within 600 ms
+        # without ModeMachine acting yet, tracking goes on: the swinging ball sometimes crosses the
+        # misaimed beam, a measured error ≤ 50 mm ends the episode (F-VLT-26) and a new one starts
+        self.assertGreaterEqual(w.control.counts["alarm_aiming_error"], 1)
+
+    def test_no_spot_expires_the_watchdog(self) -> None:
+        w, rec = self.run_world(seconds=3.0, enabled=False)
+        tracking = [i for i, r in enumerate(rec) if r.decision.mode.value == "TRACKING"]
+        expired = [i for i, r in enumerate(rec) if r.effect.watchdog_expired]
+        self.assertTrue(expired)
+        self.assertLessEqual((expired[0] - tracking[0]) * 10, 600)               # F-VLT-42: 500 ms + one slot + status
+        self.assertGreaterEqual((expired[0] - tracking[0]) * 10, 500)
+        self.assertEqual(w.control.counts["effect_watchdog_expired"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,9 +2,9 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 10
+revision: 11
 created: 2026-12-05T10:03
-updated: 2026-12-09T15:00
+updated: 2026-12-09T16:00
 input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
 feature: VLT
 git: yes
@@ -321,6 +321,9 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 | # | Point the concept leaves open | Choice for synthesis | Why |
 | --- | --- | --- | --- |
 | D-38 | GalvoModel is a laser-team module (§11.8) that does not exist yet | Control-team **stand-in** `common/galvo_model.py` with the §11 interface (`origin`, `params`, `envelope`, `angles`, `samples`, `beam`, `fit`). Standard XY-scanner geometry: frame origin on the second mirror's axis, z towards the aim point (§11.5), first mirror `spacing` before it; commanded → optical angle per axis `scale · a + offset`; `params` = frame rotation correction (3), spacing, scale x/y, offset x/y. Fit: Levenberg-damped Gauss–Newton on origin + params, residual = spot distance from the beam line, a weak prior towards the initial model for the near-degenerate directions (rotation vs. offset). DAC full scale ±8.9° optical and spacing 10 mm are **[estimated]** module constants until OQ-4's bench values. Extras beyond §11: `nominal(cube_size)`, `with_params`, `line_distance`; constructor `GalvoModel(origin, params, cube_size, aim)`. Its own `Ray` (same fields as CameraModel's) so the galvo node needs no OpenCV. | User decision; the galvo blocks need beam lines and a fit. The laser team replaces the file; the interface stays. |
+| D-39 | A laser spot in the hardware-free world | `sim/laser_rig.py` `LaserRig` (control team): the galvo stand-in's current target → angles with the galvo node's model (`command`) → beam of the physical galvo (`truth`, may be misaimed) → first surface hit: ball sphere, else floor / far walls, else the room floor outside the cube. Ball spots are seen only by cameras on the lit side. The control test double cameras take it as `spot_source` (with the same pixel noise); `CameraNodeSim` is not changed. Galvo state taken at the camera's step (≈ 9.5 ms after exposure). | F-VLT-6/7/26/42 need a spot that follows the real aim, including a misaimed galvo. |
+| D-40 | Values F-VLT-7/16/26/42 name, without a §10 key | Module constants in `control/effect_supervisor.py`: aiming-error limit 50 mm, persistence 500 ms, effect watchdog 500 ms, one frame period = 12.5 ms (80 fps profile minimum). **Concept drift:** F-VLT-26 says "configurable" (and F-VLT-42 for test profiles) — keys to be added in the next concept version. | `Config` rejects unknown keys (F-VLT-24); adding keys is a concept change. |
+| D-41 | EffectSupervisor details the §11 text leaves open | Spot on the ball: mean of the sphere hits of all cameras that see the spot inside their ball disc; off the ball: least-squares triangulation of ≥ 2 cameras. "While armed" = TRACKING (spot outside the cube). The F-VLT-16 window compares the exposure **start** (`t_exposure − exposure/2`) with laser-off + switch-off delay + one frame period. The watchdog runs only while the GalvoStatus says the laser is on; its origin is the reported laser-on time, then the exposure of each valid measurement, converted to the local monotonic clock at reception. Wired into ControlNode after the Predictor; alarms and the expiry are logged (`alarm`, `effect_watchdog_expired`) and reported (`aiming_error_mm`, `spot_mm`), **acted on by ModeMachine from block 4**. Control node uses `GalvoModel.nominal` until GalvoCalibration (block 3). | §11 fixes the rules, not these details. |
 
 **Unit tests** — `src/tests/control/`
 
@@ -331,6 +334,22 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 | | `test_samples` | 0 → 0; full scale → ±DAC_MAX; beyond → clipped; NaN → ValueError | F-VLT-15 |
 | | `test_fit_recovers_true_model_from_scan` | 27 §11.5 scan points commanded with the nominal model, spots from a perturbed 'true' galvo + 0.5 mm noise → RMS ≤ 1.5 mm (before > 10 mm), aim error with the fitted model ≤ 2 mm | F-VLT-13, NF-VLT-32 |
 | | `test_fit_needs_points` | < 6 points → ValueError | F-VLT-13 |
+| `control/effect_supervisor.py` | `test_aiming_error_on_ball_and_hit` | beam at the ball centre → error < 1 mm, hit; beam 12 mm beside → the perpendicular distance ± 1 mm | F-VLT-6, F-VLT-7 |
+| | `test_off_ball_spot_needs_two_cameras` | floor spot from 2 cameras → located ≤ 1 mm, error > 50 mm; from 1 camera → unmeasurable (None, never 0) | F-VLT-6 |
+| | `test_hit_only_within_one_frame_period` | observation one frame period + 1 ms old → no hit | F-VLT-7 |
+| | `test_spot_outside_cube_only_while_armed` | 50 mm outside in TRACKING → `spot_outside_cube`; READY or 10 mm outside → none | F-VLT-26 (T3) |
+| | `test_spot_while_laser_off_window` | exposure start at off + 8 ms + one frame period → no alarm; 1 ns later → `spot_while_laser_off` | F-VLT-16 |
+| | `test_aiming_error_persistence` | error > 50 mm with unmeasurable slots between → alarm exactly 500 ms after the first exposure; one error ≤ 50 mm ends the episode | F-VLT-26 (T6) |
+| | `test_watchdog_tracking` | valid at 390 ms → not expired at 490 ms after it, expired at 505 ms; sticky after a later valid measurement; cleared by laser off | F-VLT-42 |
+| | `test_watchdog_from_first_placement_and_scan_measurement` | no spot after laser-on → expired after 500 ms; scan: one camera does not count, two without a ball do | F-VLT-42 |
+
+**Integration tests** — `tests/control/test_effect_end_to_end.py` (three test-double cameras σ 0.5 px + LaserRig → ControlNode → galvo stand-in, memory transport)
+
+| Scenario | Expected | Requirements |
+| --- | --- | --- |
+| Held-then-released swing, galvo as modelled | aiming error measurable in > 80 % of tracking slots, p95 < 10 mm; hit in > 80 %; no alarm, no watchdog expiry | F-VLT-6, F-VLT-7, F-VLT-26, F-VLT-42 |
+| Misaimed galvo (x offset 0.03 rad ≈ 80–100 mm) | `aiming_error` alarm 500–600 ms after tracking starts | F-VLT-26 (T6) |
+| Spot never seen | watchdog expired 500–600 ms after tracking (laser-on) starts | F-VLT-42 |
 
 ## Slice log
 
@@ -486,6 +505,13 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 - **Numbers:** nominal envelope −5.4 … 5.4° (x), −6.2 … 5.8° (y); fit on the 27-point scan with 0.5 mm spot noise: RMS 0.75 mm, aim error after the fit 0.25–1.0 mm (nominal model: 25 mm).
 - **Tests:** full runner green (see the commit).
 - **Open:** OQ-4 values (full scale, spacing) from the laser team; the laser team replaces the stand-in.
+### Remaining blocks, 2 — EffectSupervisor and the simulated laser spot
+
+- **Traces to:** F-VLT-6, F-VLT-7 (hit), F-VLT-16, F-VLT-26, F-VLT-42 (decision part; the reaction follows with ModeMachine).
+- **Red → green:** `tests/control/test_effect_supervisor.py` (8), `tests/control/test_effect_end_to_end.py` (3) → `control/effect_supervisor.py`, `sim/laser_rig.py`, spot in `tests/control/synthetic_cameras.py`, ControlNode wiring (D-39 … D-41). Test expectations corrected, not the code: the error for a beam 12 mm beside the centre is the perpendicular distance (≈ 10 mm), not 12 mm; a watchdog boundary was off by 10 ms in the test; with the misaimed galvo the swinging ball sometimes crosses the beam, so a measured error ≤ 50 mm ends the episode and the alarm repeats (no ModeMachine reaction yet).
+- **Numbers:** tracking with σ 0.5 px, 6.5 s after 0.5 s of tracking: aiming error measurable in 649/649 slots, p50 0.9 mm, p95 1.8 mm, p99 2.3 mm; hit in every slot. Misaimed galvo: alarm 500–600 ms after tracking starts. No spot: watchdog expired 500–600 ms after laser-on.
+- **Tests:** 175 run, OK with 1 expected failure.
+- **Open:** D-40 keys for the next concept version; ModeMachine reaction (block 4); GalvoCalibration replaces the nominal model (block 3).
 
 ## 14. Synthesis Gap Analysis
 

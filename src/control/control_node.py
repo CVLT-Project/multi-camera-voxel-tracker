@@ -1,13 +1,13 @@
 """Control node main: one fusion slot per period (ControlNode).
 
-20-concept.v6.md §11 ControlNode, F-VLT-3/4/5/8/11/22/23/28, NF-VLT-10/33, ADR-VLT-009; D-31.
+20-concept.v7.md §11 ControlNode, F-VLT-3/4/5/6/8/11/22/23/28, NF-VLT-10/33, ADR-VLT-009; D-31.
 
-Each slot, in this order: drain links → ValidityGate → Triangulator → Predictor → ModeMachine →
-TargetBuilder → send Target → monitoring (non-blocking). A Target is sent every slot in every
-mode (an idle one when the laser is not allowed), so the galvo timeout tells "control alive"
-from "control dead". EffectSupervisor, GalvoCalibration, RunScorer, ChainStats and
-SessionRecorder join in later blocks (30-synthesis.md rev 8 scope); the ModeMachine is the
-interim S1 rule set (D-32).
+Each slot, in this order: drain links → ValidityGate → Triangulator → Predictor → EffectSupervisor
+→ ModeMachine → TargetBuilder → send Target → monitoring (non-blocking). A Target is sent every slot
+in every mode (an idle one when the laser is not allowed), so the galvo timeout tells "control alive"
+from "control dead". The EffectSupervisor's alarms and watchdog are logged and reported; ModeMachine
+acts on them from the next block on. GalvoCalibration, RunScorer, ChainStats and SessionRecorder join
+in later blocks; the ModeMachine is the interim S1 rule set (D-32).
 
 Run on the node: `python3 -m control.control_node` (PTP grandmaster, RT priority, core 3).
 Hardware-free demo of S1: `python3 -m control.control_node --sim` (the camera team's CameraNodeSim
@@ -23,11 +23,13 @@ from typing import Any, NamedTuple
 
 from common.camera_model import CameraModel
 from common.config import Config
+from common.galvo_model import GalvoModel
 from common.geometry import CubeGeometry
 from common.messages import CameraCalibration, GalvoStatus, MessageCodec, Observation, Purpose, Target
 from common.node_health import NodeHealth
 from common.types import Ns
 from common.udp_link import StateLink
+from control.effect_supervisor import Effect, EffectSupervisor
 from control.mode_machine import Decision, Facts, Mode, ModeMachine
 from control.predictor import Kinematic, Predictor
 from control.target_builder import TargetBuilder
@@ -52,6 +54,7 @@ class SlotResult(NamedTuple):
     prediction: Kinematic | None
     decision: Decision
     target: Target
+    effect: Effect | None = None
 
 
 def _vec(v) -> list[float]:
@@ -73,6 +76,10 @@ class ControlNode:
         cube = CubeGeometry(config.get("cube_size_mm"))
         self.gate = ValidityGate(config, self.setup_revision)
         self.triangulator = Triangulator({}, cube, config.get("plausibility_px"))
+        self.galvo_model = GalvoModel.nominal(cube.size)     # D-38 stand-in; GalvoCalibration replaces it
+        self.effect = EffectSupervisor(config, self.triangulator.cameras, self.galvo_model, cube, clock)
+        self._alarm: str | None = None
+        self._watchdog_reported = False
         self.predictor = Predictor(config.get("ball_loss_grace_ms"))
         self.modes = ModeMachine(config, log)
         self.builder = TargetBuilder(config, session_id, self.setup_revision, clock)
@@ -116,6 +123,7 @@ class ControlNode:
         status = gal_res.latest.get("galvo")
         if status is not None:
             self.galvo_status = status
+            self.effect.laser_state(status)
             self._galvo_rx_mono = self.clock.mono()
         return received, discarded
 
@@ -133,6 +141,8 @@ class ControlNode:
         if fix is not None:
             self.predictor.update(fix)
             self._t_source = min(gate.usable[c].t_exposure_ns for c in fix.cameras)
+        effect = self.effect.evaluate(gate.usable, fix, self.modes.mode)
+        self._effect_events(effect)
         t_place = self.builder.place_time(t_slot)
         k = self.predictor.predict(t_place)
         ball_state = (k is not None and self._t_source is not None
@@ -154,8 +164,27 @@ class ControlNode:
             target = self.builder.idle(t_slot, decision.epoch)
         if self.links.galvo.send("target", target):
             self.counts["target_out"] += 1
-        self.last = SlotResult(slot, t_slot, gate, fix, k if ball_state else None, decision, target)
+        self.last = SlotResult(slot, t_slot, gate, fix, k if ball_state else None, decision, target, effect)
         self._push(t_slot, t_start, received, discarded, gate, fix, k if ball_state else None, decision, target)
+
+    def _effect_events(self, effect: Effect) -> None:
+        """Alarms and the watchdog expiry are logged and pushed once each (F-VLT-29); acting on them is
+        ModeMachine's (next block)."""
+        if effect.alarm is not None and effect.alarm != self._alarm:
+            self.counts["alarm_" + effect.alarm] += 1
+            self._event("alarm", effect.alarm, {})
+        self._alarm = effect.alarm
+        if effect.watchdog_expired and not self._watchdog_reported:
+            self.counts["effect_watchdog_expired"] += 1
+            self._event("effect_watchdog_expired", "no measurable spot for 500 ms",
+                        {"origin_ns": str(self.effect.watchdog_origin_ns)})
+        self._watchdog_reported = effect.watchdog_expired
+
+    def _event(self, name: str, reason: str, details: dict) -> None:
+        if self.log is not None:
+            self.log.event(name, reason=reason, **details)
+        self.monitor.push("event", {"name": name, "t_mono_ns": str(self.clock.mono()), "reason": reason,
+                                    "details": details})
 
     # ---- monitoring (never blocks; MonitorLink drops and counts) --------------------------
     def _push(self, t_slot, t_start, received, discarded, gate, fix, k, decision, target) -> None:
@@ -179,7 +208,8 @@ class ControlNode:
             "prediction": None if k is None else {
                 "t_place_ns": str(target.t_place_ns), "aim_mm": _vec(k.p),
                 "horizon_ms": round((target.t_place_ns - target.t_source_ns) / 1e6, 3)},
-            "spot_mm": None,
+            "spot_mm": None if self.last is None or self.last.effect is None or self.last.effect.spot is None
+            else _vec(self.last.effect.spot),
             "mode": decision.mode.value, "laser_request": target.laser_on,
             "target_seq": target.seq, "overrun": False,
         })
@@ -207,7 +237,9 @@ class ControlNode:
             "mode": decision.mode.value, "degraded": decision.degraded, "configuration": self._configuration,
             "recording": self._recording, "armed": decision.mode is Mode.TRACKING, "arm_epoch": decision.epoch,
             "laser_request": target.laser_on, "not_armed_reason": decision.reason,
-            "latch": None, "camera_status": cams, "aiming_error_mm": None,
+            "latch": None, "camera_status": cams,
+            "aiming_error_mm": None if self.last is None or self.last.effect is None
+            or self.last.effect.aiming_error_mm is None else round(self.last.effect.aiming_error_mm, 2),
             "hit_rate_run": None, "hit_rate_last_run": None,
             "galvo": None if g is None else {
                 "laser_on": g.laser_on, "laser_off_reason": g.laser_off_reason,

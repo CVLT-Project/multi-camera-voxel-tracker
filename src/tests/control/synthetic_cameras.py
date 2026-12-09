@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 
 from common.camera_model import CameraModel
-from common.messages import BallObservation, CameraCalibration, Observation
+from common.messages import BallObservation, CameraCalibration, Observation, SpotObservation
 from common.types import Ns
 from sim.s1_world import CAMERA_PHASES_NS
 from sim.scenario import Scenario
@@ -57,6 +57,7 @@ class SyntheticCamera:
         self._last_cal: Ns | None = None
         self._seq = 0
         self._rng = np.random.default_rng((self.faults.seed, self.camera_id))
+        self.spot_source: Any = None             # a sim.laser_rig.LaserRig; None = no laser in the scene
 
     def next_time(self) -> Ns:
         return self._next
@@ -77,12 +78,22 @@ class SyntheticCamera:
             if 0.0 <= u <= 639.0 and 0.0 <= v <= 479.0:
                 dist = float(np.linalg.norm(np.asarray(ball_3d) - np.asarray(self._cal.t_mm)))
                 ball = BallObservation(float(u), float(v), float(self._cal.K[0] * 20.0 / max(dist, 1.0)))
+        spot, t_spot = None, None
+        if self.spot_source is not None:
+            s = self.spot_source.spot(t + f.time_bias_ns)
+            if s is not None and self.spot_source.visible(s, self._cal.t_mm):
+                su, sv = self._model.project(s.position)
+                if f.pixel_noise_px > 0.0:
+                    du, dv = self._rng.normal(0.0, f.pixel_noise_px, 2)
+                    su, sv = su + float(du), sv + float(dv)
+                if 0.0 <= su <= 639.0 and 0.0 <= sv <= 479.0:
+                    spot, t_spot = SpotObservation(float(su), float(sv)), t
         obs = Observation(
             camera_id=self.camera_id, session_id=self.session_id, frame_seq=self._seq,
             setup_revision=f.setup_revision or self._setup, calibration_id=self._cal.calibration_id,
-            t_exposure_ns=t, t_ball_sample_ns=None if ball is None else t, t_spot_sample_ns=None,
+            t_exposure_ns=t, t_ball_sample_ns=None if ball is None else t, t_spot_sample_ns=t_spot,
             t_readout_ns=t + 6_000_000, t_detected_ns=t + 9_000_000, t_sent_ns=t + SEND_LATENCY_NS,
-            exposure_us=800, analogue_gain=2.0, ball=ball, spot=None, clock_offset_ns=0, synced=True,
+            exposure_us=800, analogue_gain=2.0, ball=ball, spot=spot, clock_offset_ns=0, synced=True,
             calibration_valid=not f.invalid_calibration,
         )
         self._seq = (self._seq + 1) & 0xFFFFFFFF

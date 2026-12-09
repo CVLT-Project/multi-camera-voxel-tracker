@@ -1,0 +1,169 @@
+"""The effect of the actuator (EffectSupervisor).
+
+20-concept.v7.md §11 control/effect_supervisor.py; F-VLT-6, F-VLT-7 (hit), F-VLT-16, F-VLT-26,
+F-VLT-42; ADR-VLT-005/018/019; T3, T6 and the fault reaction *no measurable spot* of §11.2.
+
+Per slot, from the usable observations and the fused ball:
+- spot in 3D: the near intersection of a camera's spot ray with the ball sphere when the spot
+  lies inside that camera's ball disc (mean over such cameras), else triangulated from ≥ 2 cameras
+  that see it off the ball; otherwise unmeasurable (F-VLT-6);
+- aiming error: distance from the fused ball centre to the line galvo origin → spot (never 0 for
+  "unmeasurable": None);
+- hit (F-VLT-7): some camera's observation within one frame period of the update time shows ball
+  and spot with the spot inside the ball disc;
+- alarms: `spot_while_laser_off` (F-VLT-16, any mode), `spot_outside_cube` (while armed, T3),
+  `aiming_error` (> limit for the persistence time while tracking with the laser on, T6);
+- the optical-effect watchdog (F-VLT-42) on the local monotonic clock, sticky until the laser is off.
+
+This module only decides; ModeMachine turns an alarm or an expiry into laser off and SAFE.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, NamedTuple
+
+import numpy as np
+
+from common.camera_model import CameraModel
+from common.config import Config
+from common.galvo_model import GalvoModel
+from common.geometry import CubeGeometry
+from common.messages import GalvoStatus, Observation
+from common.types import Mm, MonoNs, Ns, Vec3
+from control.mode_machine import Mode
+from control.triangulator import Fix, _intersect
+
+# D-40: values the concept names but §10 has no key for yet (concept v8: keys) — module constants.
+AIM_ERROR_LIMIT_MM = 50.0                 # F-VLT-26
+AIM_ERROR_PERSIST_NS = 500_000_000        # F-VLT-26 / T6
+EFFECT_WATCHDOG_NS = 500_000_000          # F-VLT-42
+FRAME_PERIOD_NS = 12_500_000              # one frame period at the profile minimum of 80 fps (F-VLT-7/16)
+
+ARMED_MODES = (Mode.TRACKING,)
+SCAN_MODES = (Mode.CALIBRATING_GALVO, Mode.ARMING_CHECK)
+
+
+class Effect(NamedTuple):
+    spot: Vec3 | None
+    aiming_error_mm: Mm | None
+    hit: bool
+    alarm: str | None
+    watchdog_expired: bool
+
+
+def _inside_disc(o: Observation) -> bool:
+    if o.ball is None or o.spot is None:
+        return False
+    return math.hypot(o.spot.u - o.ball.u, o.spot.v - o.ball.v) <= o.ball.radius_px
+
+
+class EffectSupervisor:
+    def __init__(self, config: Config, cameras: dict[int, CameraModel], galvo: GalvoModel, cube: CubeGeometry,
+                 clock: Any) -> None:
+        self.cameras = cameras                      # shared with the Triangulator (updated on new calibrations)
+        self.galvo = galvo
+        self.cube = cube
+        self.clock = clock
+        self._radius = float(config.get("ball_radius_mm"))
+        self._outside_mm = float(config.get("spot_outside_cube_mm"))
+        self._off_delay_ns = int(config.get("laser_switch_off_delay_ms") * 1e6)
+        self.laser_on = False
+        self._t_laser_change: Ns | None = None
+        self._origin_mono: MonoNs | None = None     # watchdog origin (local monotonic)
+        self._expired = False
+        self._aim_since: Ns | None = None           # exposure of the first frame above the limit
+        self.watchdog_origin_ns: Ns | None = None   # shared-clock origin, for the event details
+
+    # ---- inputs --------------------------------------------------------------------------
+    def _to_mono(self, t: Ns) -> MonoNs:
+        """Shared-clock time → local monotonic, converted now (at reception)."""
+        return self.clock.mono() - (self.clock.now() - t)
+
+    def laser_state(self, status: GalvoStatus) -> None:
+        """Actual laser state from the galvo node (F-VLT-25)."""
+        was_on = self.laser_on
+        self.laser_on = bool(status.laser_on)
+        self._t_laser_change = status.t_laser_change_ns
+        if self.laser_on and not was_on:            # first laser-on placement starts the watchdog
+            self._origin_mono = self._to_mono(status.t_laser_change_ns)
+            self.watchdog_origin_ns = status.t_laser_change_ns
+            self._expired = False
+        elif not self.laser_on:
+            self._origin_mono, self._expired, self._aim_since = None, False, None
+
+    # ---- per slot ------------------------------------------------------------------------
+    def _spot(self, usable: dict[int, Observation], ball: Fix | None) -> tuple[Vec3 | None, int, Ns | None]:
+        """3D spot, number of cameras that located it, newest exposure used."""
+        on_ball, off_o, off_d, t_used = [], [], [], []
+        for cid, o in usable.items():
+            cam = self.cameras.get(cid)
+            if o.spot is None or cam is None:
+                continue
+            ray = cam.ray(o.spot.u, o.spot.v)
+            if _inside_disc(o):
+                if ball is not None:
+                    p = CameraModel.near_sphere_hit(ray, ball.position, self._radius)
+                    if p is not None:
+                        on_ball.append(p)
+                        t_used.append(o.t_exposure_ns)
+            else:
+                off_o.append(ray.origin)
+                off_d.append(ray.direction)
+                t_used.append(o.t_exposure_ns)
+        if on_ball:
+            p = np.mean(np.asarray(on_ball), axis=0)
+            return (float(p[0]), float(p[1]), float(p[2])), len(on_ball), max(t_used)
+        if len(off_o) >= 2:
+            p = _intersect(np.asarray(off_o, float), np.asarray(off_d, float))
+            if p is not None:
+                return (float(p[0]), float(p[1]), float(p[2])), len(off_o), max(t_used)
+        return None, 0, None
+
+    def _hit(self, usable: dict[int, Observation], t_update: Ns) -> bool:
+        return any(abs(o.t_exposure_ns - t_update) <= FRAME_PERIOD_NS and _inside_disc(o) for o in usable.values())
+
+    def _spot_while_off(self, usable: dict[int, Observation]) -> bool:
+        if self.laser_on or self._t_laser_change is None:
+            return False
+        limit = self._t_laser_change + self._off_delay_ns + FRAME_PERIOD_NS
+        return any(o.spot is not None and o.t_exposure_ns - o.exposure_us * 500 > limit for o in usable.values())
+
+    def evaluate(self, usable: dict[int, Observation], ball: Fix | None, mode: Mode) -> Effect:
+        spot, n_spot, t_spot = self._spot(usable, ball)
+        err: Mm | None = None
+        if spot is not None and ball is not None and spot != self.galvo.origin:
+            err = CubeGeometry.point_line_distance(ball.position, self.galvo.origin, spot)
+        t_update = ball.t_fuse if ball is not None else max((o.t_exposure_ns for o in usable.values()), default=0)
+        hit = ball is not None and self._hit(usable, t_update)
+
+        tracking_on = mode in ARMED_MODES and self.laser_on
+        # watchdog (F-VLT-42): a valid measurement moves the origin to its exposure
+        if self.laser_on and not self._expired:
+            valid = (err is not None) if mode in ARMED_MODES else (
+                mode in SCAN_MODES and spot is not None and n_spot >= 2 and ball is None)
+            if valid and t_spot is not None:
+                m = self._to_mono(t_spot)
+                if self._origin_mono is None or m > self._origin_mono:
+                    self._origin_mono, self.watchdog_origin_ns = m, t_spot
+            if self._origin_mono is not None and self.clock.mono() - self._origin_mono > EFFECT_WATCHDOG_NS:
+                self._expired = True
+
+        # T6 persistence (F-VLT-26): only while the ball is tracked and the laser is on
+        if not tracking_on or ball is None:
+            self._aim_since = None
+        elif err is not None and t_spot is not None:
+            if err > AIM_ERROR_LIMIT_MM:
+                if self._aim_since is None:
+                    self._aim_since = t_spot
+            else:
+                self._aim_since = None               # a measured error ≤ limit ends the episode
+
+        alarm: str | None = None
+        if self._spot_while_off(usable):
+            alarm = "spot_while_laser_off"           # F-VLT-16
+        elif mode in ARMED_MODES and spot is not None and self.cube.outside_distance(spot) > self._outside_mm:
+            alarm = "spot_outside_cube"               # F-VLT-26, T3
+        elif self._aim_since is not None and self.clock.now() - self._aim_since >= AIM_ERROR_PERSIST_NS:
+            alarm = "aiming_error"                    # F-VLT-26, T6
+        return Effect(spot, err, hit, alarm, self._expired)
