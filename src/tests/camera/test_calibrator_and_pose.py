@@ -179,6 +179,58 @@ class CalibratorAndPoseTests(unittest.TestCase):
         finally:
             worker.close()
 
+    def test_camera_node_retries_calibration_until_markers_appear(self) -> None:
+        """If markers are not visible at startup, CameraNode keeps retrying until calibrated."""
+        import tempfile
+        from camera.camera_node import CameraNode
+        from common.event_log import EventLog
+        from common.messages import MessageCodec
+        from common.sequence import SequenceTracker
+        from common.setup_identity import SetupIdentity
+        from common.trace_pin import TracePin
+        from common.udp_link import StateLink
+        from tests.camera.helpers import RecordingMonitor, load_config
+
+        cfg_dir = SRC_DIR / "config"
+        cfg = load_config("camera0", calibration_timeout_s=1.0)
+        setup = SetupIdentity(cfg, cfg_dir / "marker_map_400mm.json", cfg_dir / "camera_profile.json")
+        clock = SimClock()
+        scenario = Scenario.swing(duration_s=5.0, t0_ns=clock.now(), setup_revision=setup.revision)
+        # Start with markers hidden so initial start_and_calibrate() times out cleanly
+        sim = SimFrameSource(
+            scenario, 0, self.profile, clock, marker_map=self.marker_map, render_markers=False,
+            faults=ImageFaults(no_ball=True, laser_off=True),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            link = StateLink(("127.0.0.1", 0), {"observation": ("127.0.0.1", 59991), "calibration": ("127.0.0.1", 59992)}, MessageCodec(), SequenceTracker())
+            log = EventLog(Path(td) / "camera0.jsonl", clock, max_mb=5)
+            mon = RecordingMonitor()
+            node = CameraNode(
+                cfg, setup, clock, link, log, mon,
+                profile=self.profile, marker_map=self.marker_map, session_id="a" * 32,
+                frame_source=sim, trace_pin=TracePin(None, clock=clock), camera_id=0, use_pose_worker=False,
+            )
+            try:
+                self.assertIsNone(node.start_and_calibrate())
+                self.assertFalse(node.calibrated)
+                # Verify calibration_failed event carries detailed diagnostic info
+                ev_payloads = [p for p in mon.kinds("event") if p.get("name") == "calibration_failed"]
+                self.assertTrue(ev_payloads)
+                self.assertIn("too_few_markers", str(ev_payloads[-1].get("reason")))
+
+                # Now make markers visible and advance past the 1 s retry interval
+                sim._render_markers = True
+                sim._base_background = None
+                clock.advance(1_100_000_000)
+                node.step_once()
+                self.assertTrue(node.calibrated)
+                self.assertTrue(node.pose_ok)
+                self.assertIsNotNone(node.calibration)
+            finally:
+                node.close()
+                log.close()
+                link.close()
+
 
 if __name__ == "__main__":
     unittest.main()

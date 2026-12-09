@@ -15,7 +15,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from camera.calibrator import CalibrationFailed, Calibrator
+from camera.calibrator import CalibrationFailed, Calibrator, detect_markers_debug
 from camera.detector import Detection, Detector
 from camera.frame_source import Frame, FrameSource
 from camera.marker_map import MarkerMap
@@ -62,6 +62,7 @@ class CameraNode:
         save_images_dir: Path | None = None,
         verbose: bool = False,
         dump_obs_path: Path | None = None,
+        debug_markers: bool = False,
     ) -> None:
         self.config = config
         self.setup = setup
@@ -76,6 +77,7 @@ class CameraNode:
         self.calibration_out_path = calibration_out_path
         self.save_images_dir = save_images_dir
         self.verbose = bool(verbose)
+        self.debug_markers = bool(debug_markers)
         self._dump_obs_fh = None
         if dump_obs_path is not None:
             dump_obs_path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,14 +112,22 @@ class CameraNode:
         # Ground state (F-VLT-28)
         self.calibrated: bool = False
         self.pose_ok: bool = False
+        self._moved_latched: bool = False
         self.calibration: CameraCalibration | None = None
         self.last_pose_error_px: float = 0.0
         self._frame_seq: int = 0
         self._skipped_frames: int = 0
         self._last_src_seq: int | None = None
         self._last_cal_announce_mono: MonoNs = 0
+        self._last_cal_retry_mono: MonoNs = 0
+        self._last_cal_fail_event_mono: MonoNs = 0
+        self._cal_retry_period_ns: int = 1_000_000_000  # retry calibration at 1 Hz until calibrated
         self._last_pose_check_mono: MonoNs = 0
         self._last_image_push_mono: MonoNs = 0
+        self._last_marker_debug_mono: MonoNs = 0
+        self._cached_marker_debug: dict[str, Any] | None = None
+        self._last_cal_failure_text: str = ""
+        self._last_cal_rms_px: float | None = None
         self._last_status_push_mono: MonoNs = 0
         self._last_health_mono: MonoNs = 0
         self._recent_frame_monos: list[MonoNs] = []
@@ -160,6 +170,51 @@ class CameraNode:
             polys.append(np.round(padded).astype(np.int32))
         self.detector.set_marker_regions(polys, reference)
 
+    def _adopt_calibration(self, cal: CameraCalibration, reference_image: np.ndarray) -> CameraCalibration:
+        """Install a validated CameraCalibration, persist it, and announce it to peers/monitor."""
+        self.calibration = cal
+        self.calibrated = True
+        self.pose_ok = True
+        self._moved_latched = False
+        self.last_pose_error_px = cal.reprojection_error_px
+        self._last_cal_failure_text = ""
+        self._last_cal_rms_px = cal.reprojection_error_px
+        self._install_marker_regions(cal, reference_image)
+        if self.calibration_out_path is not None:
+            self.setup.store(self.calibration_out_path, cal)
+        self.announce_calibration()
+        summary = (
+            f"rms={cal.reprojection_error_px:.3f}px ids={list(cal.marker_ids)} "
+            f"pos=({cal.t_mm[0]:.0f},{cal.t_mm[1]:.0f},{cal.t_mm[2]:.0f})mm"
+        )
+        self._record_event(
+            "calibration_ok",
+            reason=summary,
+            camera_id=self.camera_id,
+            reprojection_px=round(cal.reprojection_error_px, 3),
+            marker_ids=list(cal.marker_ids),
+        )
+        print(f"[cam{self.camera_id}] calibrated OK: {summary}", flush=True)
+        return cal
+
+    def _retry_calibration(self, image: np.ndarray, now_mono: MonoNs) -> None:
+        """Keep attempting calibration at 1 Hz until calibrated (unless camera moved after calibrating)."""
+        self._last_cal_retry_mono = now_mono
+        try:
+            cal = self.calibrator.try_calibrate_frame(image)
+        except CalibrationFailed as exc:
+            summary = Calibrator.format_debug(exc.details) if exc.details else exc.reason
+            self._last_cal_failure_text = f"{exc.reason} ({summary})" if exc.details else exc.reason
+            self._last_cal_rms_px = exc.details.get("best_rms_px")
+            # Emit residual/PnP failure events at most every 5 s so the dashboard shows why PnP failed
+            if exc.reason == "residual" and (now_mono - self._last_cal_fail_event_mono >= 5_000_000_000):
+                self._last_cal_fail_event_mono = now_mono
+                extra = {k: v for k, v in exc.details.items() if k != "reason"}
+                self._record_event("calibration_failed", reason=self._last_cal_failure_text, camera_id=self.camera_id, **extra)
+                print(f"[cam{self.camera_id}] calibration retry failed: {self._last_cal_failure_text}", flush=True)
+            return
+        self._adopt_calibration(cal, image)
+
     def start_and_calibrate(self) -> CameraCalibration | None:
         """Start FrameSource and execute automatic start-up calibration within timeout."""
         self.frame_source.start()
@@ -181,18 +236,24 @@ class CameraNode:
             self.calibrated = False
             self.pose_ok = False
             self.calibration = None
-            self._record_event("calibration_failed", reason=exc.reason, camera_id=self.camera_id)
+            summary = Calibrator.format_debug(exc.details) if exc.details else ""
+            reason_str = f"{exc.reason} ({summary})" if summary else exc.reason
+            self._last_cal_failure_text = reason_str
+            self._last_cal_rms_px = exc.details.get("best_rms_px")
+            self._last_cal_retry_mono = self.clock.mono()
+            self._last_cal_fail_event_mono = self._last_cal_retry_mono
+            exp_us = getattr(self.frame_source, "_locked_exposure_us", None)
+            gain = getattr(self.frame_source, "_locked_gain", None)
+            extra = {k: v for k, v in exc.details.items() if k != "reason"}
+            if exp_us is not None:
+                extra["exposure_us"] = exp_us
+            if gain is not None:
+                extra["analogue_gain"] = round(float(gain), 2)
+            self._record_event("calibration_failed", reason=reason_str, camera_id=self.camera_id, **extra)
+            print(f"[cam{self.camera_id}] calibration_failed (will keep retrying): {reason_str} exp={exp_us}us gain={gain}", flush=True)
             return None
 
-        self.calibration = cal
-        self.calibrated = True
-        self.pose_ok = True
-        self.last_pose_error_px = cal.reprojection_error_px
-        self._install_marker_regions(cal, last_image[0])
-        if self.calibration_out_path is not None:
-            self.setup.store(self.calibration_out_path, cal)
-        self.announce_calibration()
-        return cal
+        return self._adopt_calibration(cal, last_image[0])
 
     def announce_calibration(self) -> bool:
         if self.calibration is None or not self.calibrated:
@@ -212,6 +273,7 @@ class CameraNode:
         self.pose_ok = ok
         if not ok:
             self.calibrated = False
+            self._moved_latched = True
             self._record_event(
                 "camera_moved",
                 reason="pose_error_exceeded",
@@ -228,6 +290,53 @@ class CameraNode:
         self._last_pose_check_mono = self.clock.mono()
         return self._apply_pose_result(ok, err_px)
 
+    def _draw_marker_debug(self, bgr: np.ndarray, sx: float, sy: float, image: np.ndarray, now_mono: MonoNs) -> None:
+        """Draw live ArUco marker boxes, IDs, plane counts, and luma HUD on the monitor preview."""
+        if self._cached_marker_debug is None or (now_mono - self._last_marker_debug_mono >= 1_000_000_000):
+            self._last_marker_debug_mono = now_mono
+            info = detect_markers_debug(image, self.marker_map, self.calibrator._detector)
+            self._cached_marker_debug = info
+            if self.debug_markers or self.verbose:
+                pc = info["plane_counts"]
+                print(
+                    f"[cam{self.camera_id} markers] known={sorted(info['matched_ids'])} "
+                    f"unknown={sorted(set(info['unknown_ids']))} "
+                    f"planes=fl:{pc.get('floor',0)}/fx:{pc.get('far_x',0)}/fy:{pc.get('far_y',0)} "
+                    f"rej={info['rejected_count']} Y={info['luma_mean']:.0f}/{info['luma_p95']:.0f}",
+                    flush=True,
+                )
+
+        info = self._cached_marker_debug
+        # Rejected candidate quads (thin red)
+        for pts in info["rejected_corners"][:20]:
+            poly = np.round(pts * np.array([sx, sy])).astype(np.int32)
+            cv2.polylines(bgr, [poly], True, (0, 0, 210), 1, cv2.LINE_AA)
+        # Unknown ArUco IDs (orange)
+        for mid, pts in zip(info["unknown_ids"], info["unknown_corners"]):
+            poly = np.round(pts * np.array([sx, sy])).astype(np.int32)
+            cv2.polylines(bgr, [poly], True, (0, 165, 255), 1, cv2.LINE_AA)
+            cx, cy = int(poly[:, 0].mean()), int(poly[:, 1].mean())
+            cv2.putText(bgr, f"?{mid}", (cx - 10, cy + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 165, 255), 1, cv2.LINE_AA)
+        # Known ArUco markers in marker_map (bright green + ID)
+        for mid, pts in zip(info["matched_ids"], info["matched_corners"]):
+            poly = np.round(pts * np.array([sx, sy])).astype(np.int32)
+            cv2.polylines(bgr, [poly], True, (0, 240, 0), 2, cv2.LINE_AA)
+            cx, cy = int(poly[:, 0].mean()), int(poly[:, 1].mean())
+            cv2.putText(bgr, str(mid), (cx - 8, cy + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 0), 1, cv2.LINE_AA)
+
+        # Compact HUD banner at bottom of preview (always visible even on scrolled narrow viewports)
+        pc = info["plane_counts"]
+        ids_str = ",".join(str(x) for x in sorted(info["matched_ids"])) or "none"
+        line1 = f"IDs:[{ids_str}] fl:{pc.get('floor',0)} fx:{pc.get('far_x',0)} fy:{pc.get('far_y',0)}"
+        exp_us = getattr(self.frame_source, "_locked_exposure_us", 0)
+        gain = getattr(self.frame_source, "_locked_gain", 0.0)
+        rms_part = f" rms:{self._last_cal_rms_px:.2f}px" if self._last_cal_rms_px is not None else ""
+        line2 = f"rej:{info['rejected_count']} Y:{info['luma_mean']:.0f}/{info['luma_p95']:.0f} g:{gain:.1f}{rms_part}"
+        h_img = bgr.shape[0]
+        cv2.rectangle(bgr, (0, h_img - 28), (bgr.shape[1], h_img), (15, 15, 20), -1)
+        cv2.putText(bgr, line1[:46], (4, h_img - 16), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (80, 255, 120) if info["matched_ids"] else (80, 180, 255), 1, cv2.LINE_AA)
+        cv2.putText(bgr, line2[:46], (4, h_img - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (210, 210, 220), 1, cv2.LINE_AA)
+
     def _push_monitor_image(self, frame_seq: int, t_exp_ns: Ns, image: np.ndarray, det: Detection) -> None:
         if self._image_period_ns <= 0:
             return
@@ -242,6 +351,8 @@ class CameraNode:
         resized = cv2.resize(image, (tw, th), interpolation=cv2.INTER_AREA)
         sx, sy = tw / float(w), th / float(h)
         bgr = cv2.cvtColor(resized, cv2.COLOR_RGB2BGR)
+        if not self.calibrated or self.debug_markers:
+            self._draw_marker_debug(bgr, sx, sy, image, now_mono)
 
         ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
         if not ok:
@@ -329,6 +440,9 @@ class CameraNode:
             pass
 
         now_mono = self.clock.mono()
+        if not self.calibrated and not self._moved_latched and (now_mono - self._last_cal_retry_mono >= self._cal_retry_period_ns):
+            self._retry_calibration(frame.image, now_mono)
+
         if self.calibrated and (now_mono - self._last_cal_announce_mono >= self._cal_announce_period_ns):
             self.announce_calibration()
 
@@ -481,6 +595,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--save-images", action="store_true", help="Save raw and annotated *_detected.png frames under <log-dir>/frames")
     parser.add_argument("--dump-obs", action="store_true", help="Write emitted Observation JSON lines to <log-dir>/camera<id>_observations.jsonl")
     parser.add_argument("--verbose", action="store_true", help="Print per-frame ball/spot detections to stdout")
+    parser.add_argument("--debug-markers", action="store_true", help="Draw live ArUco marker debug overlay & log 1 Hz marker stats")
     parser.add_argument("--log-dir", type=Path, default=Path("logs"))
     args = parser.parse_args(argv)
 
@@ -553,6 +668,7 @@ def main(argv: list[str] | None = None) -> int:
         save_images_dir=save_dir,
         verbose=args.verbose,
         dump_obs_path=dump_obs,
+        debug_markers=args.debug_markers,
     )
     try:
         if args.sim and args.moved_after is not None:
