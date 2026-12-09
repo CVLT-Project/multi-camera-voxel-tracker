@@ -164,6 +164,48 @@ class DetectorTests(unittest.TestCase):
         err_px = ((res.ball[0] - b_true_mid[0]) ** 2 + (res.ball[1] - b_true_mid[1]) ** 2) ** 0.5
         self.assertLess(err_px, 0.8)
 
+    def test_spot_found_despite_oversized_red_distractor(self) -> None:
+        """Fallback spot scan finds the compact laser spot even when a larger red region has higher peak."""
+        import cv2
+        import numpy as np
+        from camera.frame_source import Frame
+
+        det = Detector(self.profile)
+        img = np.full((480, 640, 3), 80, dtype=np.uint8)
+        # Large red distractor (50x50 = 2500 px > 225 px max spot area) with peak red excess
+        cv2.rectangle(img, (40, 40), (90, 90), (255, 0, 0), -1)
+        # Real compact laser spot elsewhere (radius 3 -> ~29 px)
+        cv2.circle(img, (420, 260), 3, (230, 60, 60), -1)
+
+        fr = Frame(seq=0, image=img, t_exposure_ns=1_000_000_000, t_readout_ns=1_010_000_000, exposure_us=1000, analogue_gain=1.0)
+        res = det.detect(fr, lambda _v: 0)
+        self.assertIsNotNone(res.spot)
+        assert res.spot is not None
+        self.assertLess(abs(res.spot[0] - 420.0), 1.5)
+        self.assertLess(abs(res.spot[1] - 260.0), 1.5)
+
+    def test_small_spot_on_ball_detected_at_full_resolution(self) -> None:
+        """A sub-3px laser spot sitting on the white ball is still recovered via full-res ball ROI."""
+        import cv2
+        import numpy as np
+        from camera.frame_source import Frame
+
+        det = Detector(self.profile)
+        img = np.full((480, 640, 3), 80, dtype=np.uint8)
+        cv2.circle(img, (320, 240), 16, (220, 220, 220), -1)
+        # 2x2 pixel spot at odd coordinates so a 3x coarse grid could step over it
+        img[239:241, 321:323] = (255, 30, 30)
+
+        fr = Frame(seq=0, image=img, t_exposure_ns=1_000_000_000, t_readout_ns=1_010_000_000, exposure_us=1000, analogue_gain=1.0)
+        res = det.detect(fr, lambda _v: 0)
+        self.assertIsNotNone(res.ball)
+        self.assertIsNotNone(res.spot)
+        assert res.ball is not None and res.spot is not None
+        self.assertLess(abs(res.ball[0] - 320.0), 1.5)
+        self.assertLess(abs(res.ball[1] - 240.0), 1.5)
+        self.assertLess(abs(res.spot[0] - 321.5), 1.5)
+        self.assertLess(abs(res.spot[1] - 239.5), 1.5)
+
 
 if __name__ == "__main__":
     unittest.main()
