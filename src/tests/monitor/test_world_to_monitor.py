@@ -15,9 +15,9 @@ HAVE_DEPS = all(importlib.util.find_spec(m) for m in ("numpy", "cv2"))
 HOLD_NS = 3_000_000_000
 
 
-def watched_world(tmp: str, seconds: float = 6.0, on_slot=None, **camera_faults):
+def watched_world(tmp: str, seconds: float = 6.0, on_slot=None, config: dict | None = None, **camera_faults):
     """Run the held swing with every node pushing into one MonitorServer; returns (server, world).
-    `on_slot(server, world)` is called after every control step."""
+    `on_slot(server, world)` is called after every control step; `config`: control_config overrides."""
     from monitor.monitor_server import MonitorServer
     from sim.lockstep import Lockstep
     from sim.s1_world import T0_NS, build_world, held_swing
@@ -25,7 +25,7 @@ def watched_world(tmp: str, seconds: float = 6.0, on_slot=None, **camera_faults)
     from tests.control.synthetic_cameras import noisy
     from tests.monitor.helpers import ServerFeed
 
-    cfg = control_config()
+    cfg = control_config(**(config or {}))
     setup, _ = setup_and_cals(cfg)
     server = MonitorServer(cfg, ("127.0.0.1", 0), ("127.0.0.1", 0), session_dir=Path(tmp))
     sc = held_swing(setup.revision, t0_ns=T0_NS + HOLD_NS, duration_s=seconds)

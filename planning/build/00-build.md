@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 76
+revision: 77
 created: 2026-11-02T15:27
-updated: 2026-12-10T04:40
+updated: 2026-12-10T05:30
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -146,6 +146,7 @@ register: —
 | 2026-12-10 03:00 | VLT | synthesis | slice done | S7 part 2, slice 2: fused ball, aim point and measured spot drawn into each camera image, matched by the frame the control node fused, projected on the laptop in plain Python (D-63 … D-65). 238 tests green. **Finding S7-2:** with one camera's calibration 5 px off, the fusion spreads the error — a second camera shows the same offset, so F-VLT-38's acceptance "the other two match" does not hold; reword or add a leave-one-out check (sponsor). Synthesis rev 17 |
 | 2026-12-10 03:45 | VLT | synthesis | slice done | S7 part 2, slice 3: chain statistics recomputed on the laptop with the control node's ChainStats from the mirror stream and slot records — equal to the node's own in the world test; dashboard tab with windows, budgets, histogram; per-run and session statistics in the session file (D-66, D-67). 244 tests green. Synthesis rev 18 |
 | 2026-12-10 04:40 | VLT | synthesis | slice done | S7 part 2, slice 4: cross-node checks — sent vs received with newest-wins, Target rejected / not applied / after expiry / laser without request, chain stages per update with drill-down, time order, galvo clock and rates, ball-track plausibility, recomputed aiming alarm and camera status; counts per check (D-68 … D-70). Healthy world: no incident; misaimed galvo: node and laptop agree. **Finding S7-3:** the `to_galvo` budget 4 ms (D-53) was too tight by design (control action + to_galvo = 5 ms placement lead) — revised to 5 ms. 257 tests green. Synthesis rev 19 |
+| 2026-12-10 05:30 | VLT | synthesis | slice done | S7 part 2, slice 5: acceptance on the simulated world with real MonitorLinks — decisions identical with the laptop absent, listening, unplugged or stalled; traffic 8.9 Mbit/s with worst-case images (≤ 20); both dry runs shown; demo tool for the browser check; smoke run over real UDP with a misaimed galvo (D-71). Control step on this PC p99 0.9 ms, max 1.7 ms with the monitor on: data for R-2. 260 tests green. Next: concept v9 before the merge. Synthesis rev 20 |
 
 ## Open items for the Director
 

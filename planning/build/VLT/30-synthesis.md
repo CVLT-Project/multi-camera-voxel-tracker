@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 19
+revision: 20
 created: 2026-12-05T10:03
-updated: 2026-12-10T04:40
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), CONTEXT.md, decisions/, test_tooling.md@9, deployment.md@2
+updated: 2026-12-10T05:30
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), CONTEXT.md, decisions/, test_tooling.md@11, deployment.md@2
 feature: VLT
 git: yes
 ---
@@ -412,6 +412,7 @@ _Decided by the user on 2026-12-10: PR #34 merged; S7 part 2 on branch `vlt/moni
 | D-69 | Loss with "newest wins" | The control node drains only the newest Observation per camera per step, so an Observation is lost only if neither it nor a newer one of that camera appears in a slot's `received` or `discarded` within 200 ms of laptop time; the same for Targets against `target_record`. Counted only while the receiver keeps reporting (a record ≤ 200 ms old — otherwise it is the stale rule's case) and while neither node's monitor input has a gap (D-19), so a gap in the monitor's own input is never taken for a loss. | A frame superseded inside one drain is not lost (F-VLT-43 newest frame). |
 | D-70 | Counting incidents | The view carries `incident_counts` per check since the server start (the list keeps the newest 200); the dashboard shows them above the incident list; each incident row shows transaction and stage, and position-update incidents a second line with the stage times. | The part-1 question "grouping repeated incidents": counts per check, the list unchanged. |
 | D-53 (revised) | `to_galvo` budget | 5 ms instead of 4 ms (`ChainStats.BUDGET_MS`, `WCET_MS`): the galvo waits until t_place = fusion step + placement lead, so `control_action` + `to_galvo` = 5 ms by design and the wait absorbs whatever the control action leaves of its 1 ms (§11.2 T1 stages 5–7 = 1 + 1 + 3 ms). **Finding S7-3:** with 4 ms every update of the healthy world exceeded it (4.5 ms) and the dashboard showed the stage red. | Found by the cross-node check on the world. |
+| D-71 | How S7 is accepted without hardware | On the simulated world (three test-double cameras, control node, galvo stand-in) with **real** MonitorLinks (sender processes, UDP): (1) decisions per slot (mode, mirror command, laser, epoch) identical with no MonitorLink, laptop listening, unplugged (closed port) and stalled (socket never read); the wall time of the control step is measured, not asserted (PC numbers; the hardware measurement is S8, R-2); (2) traffic of all five nodes counted on a UDP socket in real time, each image counted at the 40 kB base64 maximum of a real camera image, ≤ 20 Mbit/s; (3) both dry runs shown on the monitor; (4) "recorded session replays to the same decisions" was accepted with SessionRecorder (block 6). A demo tool (`tools.monitor_demo`, test tooling) runs the same world in real time for the browser check by hand. | The S7 slice row of §11; the laptop-absent timing on the target and the 10-min traffic run belong to S8. |
 | D-62 | Control `status.latch` | The §11.1 object `{cause, t_ns}`: `ModeMachine.latch` is set when the latch is set (cause = the fault or alarm, `t_ns` = the slot) and cleared with it. The code sent the string `"latched"`. | Drift in the code, fixed towards the concept (no concept change). |
 
 **Unit and integration tests**
@@ -440,6 +441,9 @@ _Decided by the user on 2026-12-10: PR #34 merged; S7 part 2 on branch `vlt/moni
 | server | `test_cross_node.py::LossTest` (4) | sent, superseded, received, lost → 1 `observation_lost` with stage; silent control or a monitor gap → none; 2 Targets without records → 2 `target_lost`; control counts a 2.5 s silent camera usable → `camera_status` | D-69, D-68 |
 | | `test_laptop_chain.py::test_stage_incident_carries_the_update` | control action 2 ms → incident with the update's stage times | D-68, D-70 |
 | world → monitor | `::test_no_incident_in_a_healthy_run`, `MisaimedGalvoTest` | healthy 6 s world → no incident at all; galvo knocked 80 mm off while tracking → control alarm and latch (cause aiming_error), no `missed_alarm`, no `laser_without_request` | D-68, F-VLT-26 |
+| acceptance | `test_acceptance.py::LaptopChangesNothingTest` | 3 s world, every node with a real MonitorLink: decisions identical for none / listening / unplugged / stalled; no queue overflow | NF-VLT-6, NF-VLT-7, D-71 |
+| | `::TrafficTest` | 5 s real time, all nodes, images at 40 kB worst case → ≤ 20 Mbit/s (measured 8.9) | NF-VLT-8, D-71 |
+| | `::DryRunOnMonitorTest` | `laser_disabled`, `galvo_disabled` → TRACKING shown with `dry_run_laser` / `dry_run_galvo`, laser never requested or on | F-VLT-33 |
 | world → monitor | `test_world_to_monitor.py` (2) | three test-double cameras σ 0.5 px → ControlNode → galvo stand-in, both pushing into a MonitorServer in-process (`ServerFeed`), held swing 6 s → TRACKING, aiming error < 50 mm, hit rate > 0.8, laser on, no highlight, nothing rejected; `armed` then `run_start` in the events | F-VLT-34, F-VLT-37, F-VLT-40 |
 
 ## Slice log
@@ -670,6 +674,15 @@ _Decided by the user on 2026-12-10: PR #34 merged; S7 part 2 on branch `vlt/moni
 - **Findings:** S7-3 (D-53 `to_galvo` budget 4 → 5 ms, every healthy update exceeded it). The healthy world raises no incident at all; the misaimed galvo raises the control node's alarm and the laptop agrees.
 - **Not covered:** status rates of the camera and control nodes (their `status` is rate-limited by MonitorLink, not periodic); "mode at control vs galvo" only through each Target's laser state (the galvo node has no mode).
 - **Tests:** 257 run, OK with 1 expected failure (≈ 55 s).
+
+### S7 part 2, slice 5 — acceptance on the simulated world
+
+- **Traces to:** NF-VLT-6, NF-VLT-7, NF-VLT-8, F-VLT-33 (shown), F-VLT-34, F-VLT-37, F-VLT-38, F-VLT-39, F-VLT-40 (end to end over UDP).
+- **Built:** `tests/monitor/test_acceptance.py` (3), `watched_world(config=…)`, demo tool `tools/monitor_demo.py` (registered) (D-71).
+- **Numbers (this PC, 3 s world, control step wall time p50 / p99 / max):** no MonitorLink 0.46 / 0.59 / 0.74 ms; laptop unplugged 0.56 / 0.94 / 1.68 ms; stalled 0.51 / 0.90 / 1.70 ms. Decisions identical in all cases. The pushes cost ≈ 0.1 ms (p50) and ≈ 0.3 ms (p99) in the step — the probe effect the mirror stream accepts by design (always on, §11 MonitorLink); the max already exceeds the 1 ms T1 stage-5 WCET on a PC: data for R-2 / A-6 (Python timing, S8 on the Pi).
+- **Traffic (5 s real time, all five nodes):** 8.9 Mbit/s with images at their 40 kB worst case (images 4.9, Observation 1.8, slot 0.85, Target 0.43, GalvoStatus 0.32, target_record 0.33, status 0.18 Mbit/s) — within 20 Mbit/s (NF-VLT-8). The 10-min run on the demo switch is S8.
+- **Over real UDP (by hand, 2026-12-10):** `monitor_server` + `tools.monitor_demo --seconds 4 --misaim 1.5`: all five nodes live; alarm → latched → safe in the events, latch cause `aiming_error` in the top bar data, the run aborted and scored, overlays matched by frame, 692 updates in the chain statistics, no incident, nothing rejected; `GET /` 200. **The look in a browser is still to be checked by the user** (no browser on the build machine).
+- **Tests:** 260 run, OK with 1 expected failure (≈ 65 s).
 
 ## 14. Synthesis Gap Analysis
 
