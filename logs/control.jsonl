@@ -1,3 +1,0 @@
-{"t_ns":"1795432800010000000","t_mono_ns":"10000000","kind":"mode_change","fields":{"reason":null,"from":"START","to":"READY"}}
-{"t_ns":"1795432802020000000","t_mono_ns":"2020000000","kind":"mode_change","fields":{"reason":null,"from":"READY","to":"TRACKING"}}
-{"t_ns":"1795432802020000000","t_mono_ns":"2020000000","kind":"armed","fields":{"reason":null,"arm_epoch":1}}
