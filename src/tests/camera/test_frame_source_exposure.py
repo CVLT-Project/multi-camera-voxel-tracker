@@ -2,7 +2,7 @@
 
 import unittest
 
-from camera.frame_source import lock_exposure_gain
+from camera.frame_source import CameraError, lock_exposure_gain, sensor_min_frame_us
 
 LIMITS = dict(exposure_min_us=250, exposure_max_us=2000, gain_min=1.0, gain_max=8.0)
 
@@ -28,6 +28,21 @@ class LockExposureGainTest(unittest.TestCase):
 
     def test_gain_never_below_minimum(self):
         self.assertEqual(lock_exposure_gain(100, 1.0, **LIMITS), (250, 1.0))
+
+
+class SensorFrameRateTest(unittest.TestCase):
+    CAP = {"minimum_frame_rate_hz": 80, "maximum_frame_rate_hz": 120}
+
+    def test_default_is_the_profile_maximum(self):
+        self.assertEqual(sensor_min_frame_us(self.CAP), 8333)        # unchanged behaviour
+
+    def test_configured_rate(self):
+        self.assertEqual(sensor_min_frame_us({**self.CAP, "sensor_frame_rate_hz": 100}), 10000)
+
+    def test_rate_outside_profile_range_is_refused(self):
+        for rate in (60, 150):
+            with self.assertRaises(CameraError):
+                sensor_min_frame_us({**self.CAP, "sensor_frame_rate_hz": rate})
 
 
 if __name__ == "__main__":

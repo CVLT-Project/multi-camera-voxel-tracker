@@ -43,6 +43,20 @@ def lock_exposure_gain(
     return exp, max(gain_min, min(gain_max, gain))
 
 
+def sensor_min_frame_us(capture_cfg: dict[str, Any]) -> int:
+    """Shortest sensor frame period in us: capture.sensor_frame_rate_hz, default the profile's maximum rate.
+
+    The node works on the newest frame only, so a loop pass longer than one sensor period skips a frame;
+    a lower sensor rate inside the profile's 80-120 /s (ADR-VLT-020) gives each pass more time.
+    """
+    lo = float(capture_cfg.get("minimum_frame_rate_hz", 80))
+    hi = float(capture_cfg.get("maximum_frame_rate_hz", 120))
+    rate = float(capture_cfg.get("sensor_frame_rate_hz", hi))
+    if not lo <= rate <= hi:
+        raise CameraError(f"sensor_frame_rate_hz {rate} outside the profile's {lo:g}-{hi:g} /s")
+    return int(1_000_000 / rate)
+
+
 class FrameSource:
     """Capture newest complete 640x480 RGB8 frames with locked startup exposure and timestamp mapping."""
 
@@ -76,13 +90,14 @@ class FrameSource:
 
             fps = float(self._cap_cfg.get("minimum_frame_rate_hz", 80))
             max_frame_us = int(1_000_000 / max(fps, 80.0))
+            min_frame_us = sensor_min_frame_us(self._cap_cfg)
             # Note: in picamera2/libcamera, format="BGR888" delivers RGB byte order [R, G, B] in NumPy.
             config = picam2.create_video_configuration(
                 main={"size": (self.width, self.height), "format": "BGR888"},
                 buffer_count=2,
                 queue=False,
                 controls={
-                    "FrameDurationLimits": (8333, max_frame_us),
+                    "FrameDurationLimits": (min_frame_us, max_frame_us),
                     "AeEnable": True,
                     "AwbEnable": True,
                 },
