@@ -24,6 +24,25 @@ class Frame(NamedTuple):
     analogue_gain: float
 
 
+def lock_exposure_gain(
+    ae_exposure_us: float,
+    ae_gain: float,
+    exposure_min_us: int,
+    exposure_max_us: int,
+    gain_min: float,
+    gain_max: float,
+) -> tuple[int, float]:
+    """Exposure and gain to lock from the settled auto-exposure values, keeping its image brightness.
+
+    Brightness follows exposure x gain. Clamping the exposure alone (to keep motion blur within the
+    profile's limit) would darken the image by the clamped-away factor, so the gain takes it over,
+    up to its own limits.
+    """
+    exp = int(max(exposure_min_us, min(exposure_max_us, ae_exposure_us)))
+    gain = float(ae_exposure_us) * float(ae_gain) / exp
+    return exp, max(gain_min, min(gain_max, gain))
+
+
 class FrameSource:
     """Capture newest complete 640x480 RGB8 frames with locked startup exposure and timestamp mapping."""
 
@@ -89,10 +108,11 @@ class FrameSource:
                     req.release()
                 time.sleep(0.05)
 
-            exp = int(meta.get("ExposureTime", self._locked_exposure_us))
-            exp = max(exp_min, min(exp_max, exp))
-            gain = float(meta.get("AnalogueGain", self._locked_gain))
-            gain = max(gain_min, min(gain_max, gain))
+            exp, gain = lock_exposure_gain(
+                float(meta.get("ExposureTime", self._locked_exposure_us)),
+                float(meta.get("AnalogueGain", self._locked_gain)),
+                exp_min, exp_max, gain_min, gain_max,
+            )
             colour_gains = meta.get("ColourGains", (1.5, 1.5))
             if "ScalerCrop" in meta:
                 self.sensor_crop = tuple(int(v) for v in meta["ScalerCrop"])
