@@ -29,6 +29,7 @@ OBSERVATION = {
     "spot": {"u": 314.1, "v": 226.5},
     "clock_offset_ns": "-41250",
     "synced": True,
+    "calibration_valid": True,
     "t_readout_ns": "1795432800126856789",
     "t_detected_ns": "1795432800130606789",
     "t_sent_ns": "1795432800130766789",

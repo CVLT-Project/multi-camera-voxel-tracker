@@ -23,7 +23,8 @@
     "ball",
     "spot",
     "clock_offset_ns",
-    "synced"
+    "synced",
+    "calibration_valid"
   ],
   "properties": {
     "type": {
@@ -158,6 +159,10 @@
           }
         }
       ]
+    },
+    "calibration_valid": {
+      "type": "boolean",
+      "description": "OQ-18 option 1: false while the camera's calibration is not valid (pose check failed, camera moved); the control node then does not use the frame"
     }
   },
   "$defs": {

@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 57
+revision: 59
 created: 2026-11-02T15:27
-updated: 2026-12-08T13:45
+updated: 2026-12-09T13:20
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -37,7 +37,7 @@ register: —
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
 | 2 | concept | VLT/20-concept.v6.md (v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
-| 3 | synthesis | VLT/30-synthesis.md | in_progress | 7 | 2026-12-05T10:03 | | |
+| 3 | synthesis | VLT/30-synthesis.md | in_progress | 8 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
 ### Gates VLT
@@ -126,6 +126,9 @@ register: —
 | 2026-12-08 13:10 | VLT | synthesis | user decision | finding S7-1 fixed here instead of handing it to the camera team: SimFrameSource advances the SimClock to the frame's readout before returning it; 127/127 tests green, the monitor integration test accepts no incident again (synthesis rev 7) |
 | 2026-12-08 13:30 | VLT | concept | redo (draft) | concept v6 (version 0.6, rev 1, `status: in_progress`) drafted from v5@2 and synthesis rev 7: MonitorServer interface and rules (D-17 … D-26), PlausibilityChecker single-camera checks, ports 5040 / `127.0.0.1:8080` settled (also in `port-map.md`), SimFrameSource delivers each frame at its readout time (S7-1). No requirement text changed, no ID renumbered. Current concept stays v5@2 until the sponsor accepts v6; nothing committed (RULES §6) |
 | 2026-12-08 13:45 | VLT | concept | accepted | the sponsor accepted v6 (chat). `VLT/20-concept.v6.md` rev 2, status done, current concept version 0.6; `port-map.md` ports settled. The code on `vlt/monitor` (synthesis rev 7) already follows v6, so synthesis is not stale. As with S1 part 1, the S7 part 1 code was committed before this concept version; both are on the branch before the merge. OQ-18 and A-9 stay open |
+| 2026-12-09 00:10 | VLT | synthesis | user decisions | control node on branch `vlt/initial_control_node_implementation`, in steps, S1 core first; galvo node integrated through its message interface only (the laser team's Rust node on `Laser_Galvo_Node` speaks `SET x y power` over a Unix socket, not Target/GalvoStatus — the user takes it to the team); OQ-18 option 1 (`calibration_valid` in Observation) for now, team decision pending; CameraNodeSim driven in lockstep (camera team agreed); prediction tested against NF-VLT-35's 4 mm with injected noise, swinging gated, release reported |
+| 2026-12-09 01:30 | VLT | synthesis | slice done | S1 control core (synthesis rev 8): ValidityGate, Triangulator, Predictor, TargetBuilder, interim ModeMachine, ControlNode (+ `--sim`), Replay, Lockstep, S1 world, stand-in GalvoNodeSim; D-27 … D-37; 154/154 tests green. Prediction p99 swinging 1.4 mm (2.2 mm at 45 ms), release 1.9 mm (3.7 mm at 45 ms) with σ 0.5 px; new finding: still ball 4–8 mm at 45 ms from noise alone (S2). Not committed yet; concept v7 (interface additions, OQ-18 field) needed before the merge |
+| 2026-12-09 13:20 | VLT | synthesis | user decision | camera team fixes CameraNodeSim themselves: my changes to it reverted (identical to main); the control node is tested with one CameraNodeSim; three CameraNodeSims on one clock are an expected-failure test; multi-camera control tests use a control-team test double; 156 tests OK with 1 expected failure |
 
 ## Open items for the Director
 
@@ -135,6 +138,8 @@ register: —
 - Tracked open items from Gate 2: A-5 / R-1 (camera mode: field of view vs. ≥ 80 fps, bench check in S2 — S2 accepted only with it) and A-6 / R-2 (Python timing, bench checks in S2 and S3). A failure leads to a change request (NF-VLT-18, layout or compiled kernel).
 - S7 part 1 done on branch `vlt/monitor` (2026-12-08). Concept v6 with the monitor interface additions accepted 2026-12-08; the branch is ready for a pull request. Part 2 (overlays of the fused position, chain statistics, cross-node checks, SessionRecorder, replay acceptance) follows the rest of S1.
 - Finding S7-1 fixed 2026-12-08 in `camera/sim_camera.py` (camera team module, changed on the user's decision): tell the camera team.
+- S1 control core done 2026-12-09 on `vlt/initial_control_node_implementation` (synthesis rev 8), not yet committed. Before the merge: concept v7 with the interface additions of the slice log (OQ-18 field, ControlNode/CameraNodeSim/Replay signatures, Lockstep and S1 world, Triangulator rule D-37), and the team's OQ-18 decision. Next control blocks: GalvoModel (laser team, or a stand-in), EffectSupervisor, GalvoCalibration, full ModeMachine, RunScorer, ChainStats, SessionRecorder.
+- The laser team's galvo node (`Laser_Galvo_Node`, Rust) does not speak the Target/GalvoStatus contract and has no TargetGuard/LaserPolicy rules; to be settled with the team (user, 2026-12-09).
 - Name the owner of `deploy/` (node image and setup scripts; NF-VLT-13, NF-VLT-28) before S8.
 - A-4: camera Observation schema now includes the approved stage stamps (M4 reporting, 2026-12-01); camera timing profile and reference bench plan are aligned too. Target/GalvoStatus schema alignment remains open before S1; runtime camera contract/adoption tests remain to be implemented.
 - M4 camera-team delivery is one CameraNode-type PDF covering all camera instances, separate from synthesis progress. Camera team owns its camera provision recipe and release/wiring qualification; shared `deploy/` ownership and physical target results are not resolved by producing the report.

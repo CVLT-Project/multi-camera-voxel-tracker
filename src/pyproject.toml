@@ -6,19 +6,20 @@ requires-python = ">=3.11"
 dependencies = []                                   # common/ needs the standard library only
 
 [project.optional-dependencies]
-camera = ["numpy>=1.24", "opencv-python>=4.8"]      # camera node, simulators, camera tests
+camera = ["numpy>=1.24", "opencv-python>=4.8"]      # camera node, control node (CameraModel), simulators, their tests
 camera-hw = ["picamera2"]                           # on the Pi: python3-picamera2 from apt (deploy/setup_pi.sh)
 
 [project.scripts]
 vlt-camera = "camera.camera_node:main"
 vlt-monitor = "monitor.monitor_server:main"          # monitoring laptop (S7)
+vlt-control = "control.control_node:main"            # control node (S1 core); --sim runs the S1 world on one PC
 
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["common*", "camera*", "monitor*", "sim*", "tools*"]
+include = ["common*", "camera*", "control*", "monitor*", "sim*", "tools*"]
 
 [tool.setuptools.package-data]
 monitor = ["dashboard/*.html"]

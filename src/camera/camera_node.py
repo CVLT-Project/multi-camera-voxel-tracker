@@ -317,6 +317,7 @@ class CameraNode:
             spot=None if det.spot is None else SpotObservation(det.spot[0], det.spot[1]),
             clock_offset_ns=sync.offset_ns,
             synced=sync.synced,
+            calibration_valid=self.calibrated and self.calibration is not None,   # OQ-18 option 1
         )
 
         if self.link.send("observation", obs):
