@@ -88,6 +88,15 @@ class WorldToMonitorTest(unittest.TestCase):
             self.assertIsNotNone(f["aim"])
             self.assertLess(f["offset_px"], 1.0, c)
 
+    def test_laptop_chain_equals_the_control_nodes(self) -> None:
+        """D-66: ChainStats recomputed on the laptop from the mirror stream and the slot records equals the
+        control node's own, for the session and the current run (F-VLT-39)."""
+        chain = self.view["chain"]
+        for window in ("session", "run"):
+            self.assertEqual(chain[window], self.world.control.chain.snapshot(window), window)
+        self.assertGreater(chain["session"]["stages"]["end_to_end"]["count"], 500)
+        self.assertGreater(chain["run"]["stages"]["end_to_end"]["count"], 100)          # run started at release
+
 
 @unittest.skipUnless(HAVE_DEPS, "needs numpy and opencv-python (extra 'camera')")
 class WrongCalibrationVisibleTest(unittest.TestCase):

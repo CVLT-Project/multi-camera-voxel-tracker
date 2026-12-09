@@ -10,7 +10,9 @@ laptop's monotonic clock (D-18). Nothing is ever sent to the nodes.
 
 S7 part 2: the control and galvo values with their limits (D-59); the last run results and events
 of all nodes are kept, not only the newest (D-60). Each camera image gets the fused ball, aim point
-and spot of the matching control slot, projected on the laptop (F-VLT-38, D-63, D-64).
+and spot of the matching control slot, projected on the laptop (F-VLT-38, D-63, D-64). Chain
+statistics are recomputed from the mirror stream and the slot records with the control node's own
+ChainStats; each run's and, at close, the session's go into the session file (F-VLT-39, D-66, D-67).
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from typing import Any
 from common.config import Config
 from common.messages import NODES, CameraCalibration, GalvoStatus, MessageCodec, MonitorMessage, Observation, \
     Rejected, Target
+from monitor.chain import LaptopChain
 from monitor.overlay import FusedOverlay
 from monitor.plausibility import MIN_FRAME_RATE, WCET_MS, PlausibilityChecker
 
@@ -86,6 +89,7 @@ class MonitorServer:
         self._incidents: deque[dict[str, Any]] = deque(maxlen=_INCIDENTS_MAX)
         self._runs: deque[dict[str, Any]] = deque(maxlen=_RUNS_MAX)
         self._events: deque[dict[str, Any]] = deque(maxlen=_EVENTS_MAX)
+        self._chain = LaptopChain()
         self._rejected: Counter[str] = Counter()
 
         session_dir.mkdir(parents=True, exist_ok=True)
@@ -129,6 +133,7 @@ class MonitorServer:
                 state["session_id"] = msg.session_id
                 state["first_clock"] = None
             self._track_seq(node, msg, t_arrival)
+            self._feed_chain(node, msg)
 
             if isinstance(msg, MonitorMessage):
                 state["latest"][msg.kind] = msg.payload
@@ -156,6 +161,25 @@ class MonitorServer:
                     entry = {**inc._asdict(), "seqs": list(inc.seqs), "t_arrival_ns": t_arrival}
                     self._incidents.appendleft(entry)
                     self._write({"t_arrival_ns": t_arrival, "incident": entry})
+
+    def _feed_chain(self, node: str, msg: object) -> None:
+        """D-66: the inputs of ChainStats, rebuilt from the mirror stream and the control node's records."""
+        c = self._chain
+        if node == "control":
+            c.control_session(msg.session_id)
+        if isinstance(msg, Observation):
+            c.observation(msg)
+        elif isinstance(msg, Target):
+            c.target(msg)
+        elif isinstance(msg, GalvoStatus):
+            c.galvo_status(msg)
+        elif isinstance(msg, MonitorMessage) and node == "control":
+            if msg.kind == "slot":
+                c.slot(msg.payload)
+            elif msg.kind == "event" and msg.payload.get("name") == "run_start":
+                c.run_start()
+            elif msg.kind == "run_result":
+                self._write({"chain_run": c.run_end(msg.payload.get("run_id"))})
 
     def _track_seq(self, node: str, msg: object, t_arrival: int) -> None:
         seq = _seq_of(msg)
@@ -216,6 +240,7 @@ class MonitorServer:
                 "clock": self._worst_offset(nodes),
                 "incidents": list(self._incidents),
                 "runs": list(self._runs),
+                "chain": self._chain.view(t_now),
                 "events": list(self._events),
                 "rejected": dict(self._rejected),
                 "limits": {"frame_rate_fps": MIN_FRAME_RATE, "clock_offset_ms": self._offset_limit_ms,
@@ -362,7 +387,9 @@ class MonitorServer:
         self._httpd.server_close()
         self._udp.close()
         with self._lock:
-            self._file.close()
+            if not self._file.closed:
+                self._write({"chain_session": self._chain.stats.snapshot("session")})   # D-67
+                self._file.close()
 
 
 def main(argv: list[str] | None = None) -> int:

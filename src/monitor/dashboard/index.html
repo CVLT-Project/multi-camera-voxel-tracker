@@ -98,6 +98,10 @@
   .nodestate { padding: 10px 12px; border-bottom: 1px solid var(--line); }
   .nodestate b { display: inline-block; width: 80px; }
 
+  #chain-grid { display: grid; grid-template-columns: 1fr 600px; gap: 16px; align-items: start; }
+  #chainwin button { background: var(--panel2); color: var(--dim); border: 1px solid var(--line); border-radius: 4px;
+    font: inherit; padding: 3px 10px; cursor: pointer; }
+  #chainwin button.active { color: var(--text); border-color: var(--info); }
   .placeholder { height: 520px; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 15px; }
 
   #vp { position: fixed; right: 10px; bottom: 8px; font: 11px var(--mono); color: var(--faint); }
@@ -202,8 +206,29 @@
   </section>
 
   <section class="tab" id="tab-chain">
-    <div class="box greyed"><h3>Chain statistics</h3>
-      <div class="placeholder">per-stage and end-to-end delays · windows 1 s / run / session · histogram with the 45 ms limit (next slice)</div></div>
+    <div id="chain-grid">
+      <div class="box" id="chainbox"><h3>Chain statistics <span class="dim" style="text-transform:none;letter-spacing:0">recomputed on the laptop from the mirror stream (D-66) · ms</span></h3>
+        <div class="filters" id="chainwin">
+          <button data-w="1s" class="active">last 1 s</button><button data-w="run">current run</button>
+          <button data-w="session">session</button><button data-w="last_run">last finished run</button>
+          <span class="dim" style="margin-left:auto" id="chaincount"></span></div>
+        <table id="chaintbl"><thead><tr><th>stage</th><th>count</th><th>min</th><th>mean</th><th>p50</th><th>p95</th>
+          <th>p99</th><th>max</th><th>budget</th><th>share</th></tr></thead><tbody></tbody></table>
+        <div class="legend" style="padding:0 12px 10px">Visible stages only: the wait for the next frame and the mirror settling
+          are not in the timestamps (NF-VLT-29); <span class="num">to_control</span> = transmission + wait for the fusion step.
+          Red: max above the stage budget, or end-to-end p99 above 45 ms (NF-VLT-18).</div></div>
+      <div class="side">
+        <div class="box"><h3>End to end <span class="dim" style="text-transform:none;letter-spacing:0">1 ms bins</span></h3>
+          <svg id="hist" width="560" height="190" style="display:block;margin:8px 12px"></svg>
+          <div class="rows">
+            <span class="dim">deadline misses (&gt; 45 ms)</span><span class="v num" id="misses">—</span>
+            <span class="dim">targets never applied</span><span class="v num" id="notapplied">—</span>
+          </div></div>
+        <div class="box"><h3>Per camera</h3>
+          <table id="camtbl"><thead><tr><th>camera / stage</th><th>count</th><th>mean</th><th>p99</th><th>max</th><th>budget</th></tr></thead>
+            <tbody></tbody></table></div>
+      </div>
+    </div>
   </section>
 </main>
 <div id="vp"></div>
@@ -410,9 +435,50 @@ function render() {
   $("#rejected").textContent = rej.length ? " · monitor input rejected: " + rej.map(([k, x]) => `${k} ${x}`).join(", ") : "";
 }
 
+/* ---------- chain statistics (F-VLT-39, D-66) ---------- */
+let chainWindow = "1s";
+const STAGE_ORDER = ["camera_input", "camera_action", "to_control", "control_action", "to_galvo", "end_to_end"];
+function renderChain() {
+  const all = view.chain || {}, snap = all[chainWindow];
+  const tb = $("#chaintbl tbody"), ct = $("#camtbl tbody");
+  if (!snap || !snap.stages || !Object.keys(snap.stages).length) {
+    tb.innerHTML = `<tr><td colspan="10" class="dim">${chainWindow === "last_run" ? "no finished run yet" : "no position update with an applied target yet"}</td></tr>`;
+    ct.innerHTML = ""; $("#hist").innerHTML = ""; $("#misses").textContent = $("#notapplied").textContent = "—";
+    $("#chaincount").textContent = ""; return;
+  }
+  const B = snap.histogram.budgets_ms, S = snap.stages;
+  tb.innerHTML = STAGE_ORDER.filter(k => S[k]).map(k => {
+    const x = S[k], over = x.max > B[k] || (k === "end_to_end" && x.p99 > B[k]);
+    const c = v => `<td class="num">${f(v)}</td>`;
+    return `<tr${k === "end_to_end" ? ' style="font-weight:600"' : ""}><td>${k}</td><td class="num">${x.count}</td>${c(x.min)}${c(x.mean)}${c(x.p50)}${c(x.p95)}
+      <td class="num ${k === "end_to_end" && x.p99 > B[k] ? "cellbad" : ""}">${f(x.p99)}</td>
+      <td class="num ${over && x.max > B[k] ? "cellbad" : ""}">${f(x.max)}</td><td class="num lim">${f(B[k], 0)}</td>
+      <td class="num">${snap.shares[k] != null ? f(snap.shares[k] * 100, 0) + " %" : ""}</td></tr>`;
+  }).join("");
+  ct.innerHTML = Object.keys(S).filter(k => k.includes("/")).sort().map(k => {
+    const x = S[k], b = B[k.split("/")[1]];
+    return `<tr><td>${k}</td><td class="num">${x.count}</td><td class="num">${f(x.mean)}</td><td class="num">${f(x.p99)}</td>
+      <td class="num ${x.max > b ? "cellbad" : ""}">${f(x.max)}</td><td class="num lim">${f(b, 0)}</td></tr>`;
+  }).join("");
+  $("#chaincount").textContent = (chainWindow === "last_run" ? "run #" + snap.run_id + " · " : "") + (S.end_to_end ? S.end_to_end.count + " updates" : "");
+  $("#misses").innerHTML = `<span class="${snap.deadline_misses ? "bad" : ""}">${snap.deadline_misses}</span>`;
+  $("#notapplied").innerHTML = `<span class="${snap.not_applied ? "warn" : ""}">${snap.not_applied}</span>`;
+  const h = snap.histogram, W = 560, H = 170, n = h.counts.length, bw = W / n, top = Math.max(1, ...h.counts);
+  const bars = h.counts.map((v, i) => v ? `<rect x="${i * bw + 0.5}" y="${H - v / top * (H - 14)}" width="${bw - 1}" height="${v / top * (H - 14)}" fill="${i * h.bin_ms >= h.deadline_ms ? "#f0524f" : "#58a6ff"}"><title>${i}–${i + 1} ms: ${v}</title></rect>` : "").join("");
+  const xd = h.deadline_ms / h.bin_ms * bw;
+  const ticks = [0, 10, 20, 30, 40, 50].map(t => `<text x="${t / h.bin_ms * bw}" y="${H + 14}" fill="#7d8794" font-size="10">${t}</text>`).join("");
+  $("#hist").innerHTML = bars + `<line x1="${xd}" x2="${xd}" y1="0" y2="${H}" stroke="#f0524f" stroke-dasharray="4 3"/>
+    <text x="${xd + 4}" y="12" fill="#f0524f" font-size="11">45 ms</text>` + ticks;
+}
+document.querySelectorAll("#chainwin button").forEach(b => b.onclick = () => {
+  chainWindow = b.dataset.w;
+  document.querySelectorAll("#chainwin button").forEach(x => x.classList.toggle("active", x === b));
+  renderChain();
+});
+
 /* ---------- data and interaction ---------- */
 const source = new EventSource("/events");
-source.onmessage = e => { view = JSON.parse(e.data); lastEvent = Date.now(); render(); };
+source.onmessage = e => { view = JSON.parse(e.data); lastEvent = Date.now(); render(); renderChain(); };
 setInterval(() => { $("#offline").style.display = Date.now() - lastEvent > 2000 ? "block" : "none";
   $("#vp").textContent = `viewport ${innerWidth} × ${innerHeight}`; }, 500);
 

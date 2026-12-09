@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 74
+revision: 75
 created: 2026-11-02T15:27
-updated: 2026-12-10T03:00
+updated: 2026-12-10T03:45
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -144,6 +144,7 @@ register: —
 | 2026-12-10 01:20 | VLT | synthesis | user decisions | PR #34 merged (user). S7 part 2 on branch `vlt/monitor-part2` from main (b5bd37a), slice by slice: 1 control and galvo in the dashboard, 2 overlays (F-VLT-38), 3 chain statistics, 4 cross-node checks, 5 acceptance and concept v9 before the merge. Chain statistics are **recomputed on the laptop** with the same ChainStats from the mirror stream and slot records (no new MonitorMessage kind, no team review). The galvo stand-in gets `status` and `target_record` so galvo views and checks can be tested (the laser team's node sends neither) |
 | 2026-12-10 02:10 | VLT | synthesis | slice done | S7 part 2, slice 1: control and galvo in the dashboard — limits of the control and galvo values, run and event history, galvo stand-in `status` / `target_record`, control `latch` as the §11.1 object (code drift fixed), world → monitor test (D-59 … D-62). 230 tests green. Finding: the control node reports no loop high-water mark, so its 1 ms step WCET cannot be shown yet. Synthesis rev 16 |
 | 2026-12-10 03:00 | VLT | synthesis | slice done | S7 part 2, slice 2: fused ball, aim point and measured spot drawn into each camera image, matched by the frame the control node fused, projected on the laptop in plain Python (D-63 … D-65). 238 tests green. **Finding S7-2:** with one camera's calibration 5 px off, the fusion spreads the error — a second camera shows the same offset, so F-VLT-38's acceptance "the other two match" does not hold; reword or add a leave-one-out check (sponsor). Synthesis rev 17 |
+| 2026-12-10 03:45 | VLT | synthesis | slice done | S7 part 2, slice 3: chain statistics recomputed on the laptop with the control node's ChainStats from the mirror stream and slot records — equal to the node's own in the world test; dashboard tab with windows, budgets, histogram; per-run and session statistics in the session file (D-66, D-67). 244 tests green. Synthesis rev 18 |
 
 ## Open items for the Director
 

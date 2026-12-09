@@ -2,9 +2,9 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 17
+revision: 18
 created: 2026-12-05T10:03
-updated: 2026-12-10T03:00
+updated: 2026-12-10T03:45
 input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), CONTEXT.md, decisions/, test_tooling.md@9, deployment.md@2
 feature: VLT
 git: yes
@@ -406,6 +406,8 @@ _Decided by the user on 2026-12-10: PR #34 merged; S7 part 2 on branch `vlt/moni
 | D-63 | Which control state goes into which camera image (F-VLT-38: "the state closest to that image's exposure time") | `monitor/overlay.FusedOverlay` keeps the `slot` records of the last 1 s (arrival, laptop clock). An image gets the newest slot whose `used` holds this camera and the image's `frame_seq` — the fix made from this very frame; otherwise the slot whose `t_slot_ns` is nearest to the image's `t_exposure_ns`; none → nothing drawn. Drawn: the slot's fused ball (with its projected radius), the predicted aim point and the measured spot; the view adds the match (`frame` / `time`), the time difference and the distance between drawn and detected ball in image pixels (`offset_px`). | The fused position is triangulated from the frames in `used`, so the frame match is exact where the nearest-slot rule would be off by up to a slot. |
 | D-64 | Projection on the laptop | Pure-Python pinhole + 5-parameter Brown–Conrady (`monitor/overlay.project`, equal to `CameraModel.project` within 1e-6 px) with the camera's mirrored CameraCalibration; scaled by image size ÷ sensor size, the sensor size from the camera profile (`MonitorServer(camera_profile=…)`, `--profile`, default `config/camera_profile.json`); ball radius from `ball_radius_mm`. | The laptop stays standard-library only (no NumPy/OpenCV); the image payload carries only its own size. Reading the profile on the laptop is an addition to D-26 → concept v9. |
 | D-65 | A simulated world the monitor can watch | The control test-double cameras (`tests/control/synthetic_cameras.py`) take an optional `monitor`: they mirror every Observation and CameraCalibration and push a 5 Hz `image` (a 1 × 1 JPEG declared 320 × 240) with their own detection. New fault `announced_cx_shift_px`: the camera announces a calibration with a shifted principal point and its own valid `calibration_id`, while it keeps detecting with the true camera — a wrong calibration the system accepts. | Slices 2–4 need the mirror stream of three cameras; the camera team's simulator runs one camera at a time. |
+| D-66 | Chain statistics on the laptop (user decision: recompute, no new kind) | `monitor/chain.LaptopChain` runs the control node's `ChainStats` (stdlib only) on inputs rebuilt from what the laptop receives: mirrored Observations (camera stamps), `slot` records (`received` → each frame's drain time, `used` → the frames fused, `target_seq`), mirrored Targets (`t_created_ns`), mirrored GalvoStatus (`applied_target_seq`, `t_applied_ns`). A frame or Target whose mirror is missing gives no entry. The run window starts at the control node's `run_start` event and is closed by `run_result`; a new control session starts afresh. Frames, stamps and Targets kept: the last 2000 each. | Same code, same inputs → the same numbers (tested equal in the world); a later change to ChainStats reaches both sides. |
+| D-67 | Saving and refreshing the statistics | The session file (D-24) gets `{"chain_run": …}` with the run's snapshot and `run_id` at each `run_result`, and `{"chain_session": …}` at close. The view's snapshots (1 s, run, session) are recomputed at most once per second of laptop time; the last finished run is kept. Dashboard tab *Chain statistics*: window buttons, stage table (count, min, mean, p50, p95, p99, max, budget, share; red where max > budget or end-to-end p99 > 45 ms), 1 ms histogram with the 45 ms line, deadline misses, targets never applied, per-camera stages. | §11 MonitorServer: "saves … chain statistics per session as a file"; F-VLT-39 "saved per run". Sorting ≈ 60 000 session entries on every 250 ms event would load the laptop for nothing. |
 | D-62 | Control `status.latch` | The §11.1 object `{cause, t_ns}`: `ModeMachine.latch` is set when the latch is set (cause = the fault or alarm, `t_ns` = the slot) and cleared with it. The code sent the string `"latched"`. | Drift in the code, fixed towards the concept (no concept change). |
 
 **Unit and integration tests**
@@ -425,6 +427,11 @@ _Decided by the user on 2026-12-10: PR #34 merged; S7 part 2 on branch `vlt/moni
 | | `::test_nearest_slot_in_time_without_frame_match`, `::test_slots_older_than_1s_are_dropped`, `::test_nothing_without_calibration_or_ball_state` | nearest slot, dt −3 ms; > 1 s old → none; no calibration → none; no ball state → no ball | F-VLT-38, D-63 |
 | world → monitor | `test_world_to_monitor.py::test_fused_position_drawn_on_the_detection` | correct setup: every camera's image matched by frame, drawn vs detected < 1 px (medians 0.2–0.3 px, max 0.8 px) | F-VLT-38 |
 | | `::WrongCalibrationVisibleTest` | camera 1 announces cx + 5 px → its median offset > 1 px (1.33 px), camera 0 < 0.7 px (0.40 px); camera 2 also ≈ 1.3 px — finding S7-2 | F-VLT-38 |
+| `monitor/chain.py` | `test_laptop_chain.py::test_stages_of_one_update` | the §11.1 example chain (Observation, slot, Target, GalvoStatus) → camera_input 3.4, camera_action 3.91, to_control 9.89, control_action 1.0, to_galvo 4.0, end to end 22.2 ms | F-VLT-39, D-66 |
+| | `::test_nothing_without_the_observation` | used frame without its mirror → no entry | D-66 |
+| | `::test_run_window_and_saved_per_run` | run_start, two updates, run_result → run 2 / session 3 entries; `chain_run` with run_id in the file; `chain_session` at close | F-VLT-39, D-67 |
+| | `::test_new_control_session_starts_afresh`, `::test_view_refreshes_at_most_once_per_second` | new control session → empty; view at +0.5 s unchanged, at +1 s updated | D-66, D-67 |
+| world → monitor | `test_world_to_monitor.py::test_laptop_chain_equals_the_control_nodes` | 6 s world: laptop snapshot (session and run) == `ControlNode.chain.snapshot` | F-VLT-39, NF-VLT-18, D-66 |
 | world → monitor | `test_world_to_monitor.py` (2) | three test-double cameras σ 0.5 px → ControlNode → galvo stand-in, both pushing into a MonitorServer in-process (`ServerFeed`), held swing 6 s → TRACKING, aiming error < 50 mm, hit rate > 0.8, laser on, no highlight, nothing rejected; `armed` then `run_start` in the events | F-VLT-34, F-VLT-37, F-VLT-40 |
 
 ## Slice log
@@ -638,6 +645,14 @@ _Decided by the user on 2026-12-10: PR #34 merged; S7 part 2 on branch `vlt/moni
 - **Finding S7-2 (for the concept, F-VLT-38 acceptance):** a wrong calibration shows up as a 4–5 times larger offset, but the least-squares fusion spreads the error over the cameras: camera 2 shows the same offset as the shifted camera 1. The acceptance text "its image shows the drawn position visibly off … while the other two match" does not hold in this geometry. Options for the sponsor: (a) reword the acceptance (the wrong camera's image shows a visible offset; the per-camera offsets point to the camera pair), (b) add a per-camera check on the laptop that triangulates without that camera (leave-one-out) — a new requirement, not built. Not decided; nothing beyond the concept was built.
 - **Dashboard check:** script run in Node with a stub DOM that loads images, on a view from a 4 s world: facts and both paint paths (new image, same image with a new slot) without error. Browser check by hand with slice 5.
 - **Tests:** 238 run, OK with 1 expected failure (≈ 55 s).
+
+### S7 part 2, slice 3 — chain statistics on the laptop
+
+- **Traces to:** F-VLT-39, NF-VLT-18 (display of the measured chain), NF-VLT-11 (session file).
+- **Red → green:** `tests/monitor/test_laptop_chain.py` (5), `test_world_to_monitor.py` (+1) → new `monitor/chain.py` (`LaptopChain`), `MonitorServer` feeds it from the mirror stream and the control records, adds `chain` to the view, writes `chain_run` / `chain_session` to the session file (D-66, D-67); dashboard tab *Chain statistics* replaces the placeholder.
+- **Numbers (world, 6 s):** laptop and control node agree exactly — 898 updates in the session, end to end 20.7 ms (the sim latencies are fixed, std 0), every stage and per-camera stage, histogram, 0 deadline misses, 0 never applied.
+- **Dashboard check:** Node with a stub DOM on a view from the 6 s world: 6 stage rows, 12 per-camera rows, histogram, "101 updates" in the 1 s window; the empty window ("no finished run yet") without error. Browser check by hand with slice 5.
+- **Tests:** 244 run, OK with 1 expected failure (≈ 55 s).
 
 ## 14. Synthesis Gap Analysis
 
