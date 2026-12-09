@@ -130,6 +130,9 @@
   <button data-tab="health">Health</button>
   <button data-tab="incidents">Incidents &amp; events<span class="cnt" id="inccnt">0</span></button>
   <button data-tab="chain">Chain statistics</button>
+  <span class="dim" style="margin-left:auto;padding-bottom:8px;font-size:12px">
+    <span style="color:#3fb950">◯</span> ball · <span style="color:#58a6ff">+</span> spot (camera) ·
+    <span style="color:#f0883e">◌</span> fused ball · <span style="color:#e3c32f">◇</span> aim point · <span style="color:#db61a2">×</span> measured spot (control)</span>
 </nav>
 
 <main>
@@ -229,22 +232,35 @@ for (const id of [0, 1, 2]) {
   $("#cams").appendChild(el);
   ctx[n] = el.querySelector("canvas").getContext("2d");
 }
-function drawImage(n, payload) {
+function drawImage(n, payload, fused) {
+  // camera's own detection: green circle (ball), blue cross (spot). Control node's state (F-VLT-38, D-63):
+  // orange dashed circle (fused ball), yellow diamond (aim point), magenta x (measured spot).
   const c = ctx[n];
   const paint = img => {
     c.drawImage(img, 0, 0, 480, 360);
     const sx = 480 / payload.width, sy = 360 / payload.height, o = payload.overlay || {};
+    c.setLineDash([]);
     if (o.ball) { c.strokeStyle = "#3fb950"; c.lineWidth = 2; c.beginPath();
       c.arc(o.ball.u * sx, o.ball.v * sy, o.ball.radius_px * sx + 3, 0, 2 * Math.PI); c.stroke(); }
     if (o.spot) { const x = o.spot.u * sx, y = o.spot.v * sy; c.strokeStyle = "#58a6ff"; c.lineWidth = 2; c.beginPath();
       c.moveTo(x - 7, y); c.lineTo(x + 7, y); c.moveTo(x, y - 7); c.lineTo(x, y + 7); c.stroke(); }
+    if (!fused) return;
+    if (fused.ball) { const b = fused.ball; c.strokeStyle = "#f0883e"; c.lineWidth = 2; c.setLineDash([5, 4]); c.beginPath();
+      c.arc(b.u * sx, b.v * sy, b.radius_px * sx + 7, 0, 2 * Math.PI); c.stroke(); c.setLineDash([]); }
+    if (fused.aim) { const x = fused.aim.u * sx, y = fused.aim.v * sy; c.strokeStyle = "#e3c32f"; c.lineWidth = 2; c.beginPath();
+      c.moveTo(x, y - 6); c.lineTo(x + 6, y); c.lineTo(x, y + 6); c.lineTo(x - 6, y); c.closePath(); c.stroke(); }
+    if (fused.spot) { const x = fused.spot.u * sx, y = fused.spot.v * sy; c.strokeStyle = "#db61a2"; c.lineWidth = 2; c.beginPath();
+      c.moveTo(x - 5, y - 5); c.lineTo(x + 5, y + 5); c.moveTo(x + 5, y - 5); c.lineTo(x - 5, y + 5); c.stroke(); }
   };
-  const prev = images[n];
-  if (prev && prev.seq === payload.frame_seq) return;
+  const prev = images[n], key = fused ? fused.slot_seq : null;
+  if (prev && prev.seq === payload.frame_seq) {          // same image: repaint only when its slot changed
+    if (prev.key !== key && prev.img.complete) { prev.key = key; paint(prev.img); }
+    return;
+  }
   const img = new Image();
   img.onload = () => paint(img);
   img.src = "data:image/jpeg;base64," + payload.jpeg_b64;
-  images[n] = { seq: payload.frame_seq };
+  images[n] = { seq: payload.frame_seq, img, key };
 }
 
 /* ---------- helpers ---------- */
@@ -303,7 +319,7 @@ function render() {
     $("#stale-" + n).textContent = v.seen ? f(v.age_s, 1) + " s without data" : "";
     $("#cover2-" + n).textContent = v.seen ? "last image, not current" : "no data from this camera yet";
     $("#age-" + n).textContent = v.stale ? "stale" : v.incomplete ? "data incomplete" : "";
-    if (v.latest.image && !v.stale) drawImage(n, v.latest.image);
+    if (v.latest.image && !v.stale) drawImage(n, v.latest.image, v.fused);
     const yes = b => b === undefined ? '<span class="dim">—</span>' : b ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>';
     const off = s.clock_offset_ns !== undefined ? Number(s.clock_offset_ns) / 1e6 : null;
     $("#facts-" + n).innerHTML = !v.seen ? "" : `
@@ -311,7 +327,9 @@ function render() {
       <span class="k">pose check</span><span>${yes(s.pose_ok)} ${val(v, "reprojection_px", f(s.reprojection_px), "/ " + f(L.reprojection_px, 1) + " px")}</span>
       <span class="k">frame rate</span><span>${val(v, "frame_rate_fps", f(s.frame_rate_fps, 1), "/ ≥ " + L.frame_rate_fps + " fps")}</span>
       <span class="k">ball · spot</span><span>${s.ball_seen ? '<span class="ok">●</span> seen' : '<span class="dim">○ not seen</span>'} · ${s.spot_seen ? '<span class="ok">+</span> seen' : '<span class="dim">+ not seen</span>'}</span>
-      <span class="k">clock</span><span>${val(v, "synced", s.synced === false ? "not synced" : "synced")} · ${val(v, "clock_offset_ms", f(off), "/ ±" + f(L.clock_offset_ms) + " ms")}</span>`;
+      <span class="k">clock</span><span>${val(v, "synced", s.synced === false ? "not synced" : "synced")} · ${val(v, "clock_offset_ms", f(off), "/ ±" + f(L.clock_offset_ms) + " ms")}</span>
+      <span class="k">drawn vs detected</span><span class="num">${v.fused && v.fused.offset_px != null ? f(v.fused.offset_px, 1) + " px" : "—"}
+        <span class="dim">${v.fused ? (v.fused.match === "frame" ? "this frame fused" : "nearest slot " + f(v.fused.dt_ms, 1) + " ms") : "no control state"}</span></span>`;
   }
 
   // side panels (control and galvo data: part 2)

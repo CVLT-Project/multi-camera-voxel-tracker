@@ -9,7 +9,8 @@ dashboard gets the whole view as a server-sent event every 250 ms (D-22). Arriva
 laptop's monotonic clock (D-18). Nothing is ever sent to the nodes.
 
 S7 part 2: the control and galvo values with their limits (D-59); the last run results and events
-of all nodes are kept, not only the newest (D-60).
+of all nodes are kept, not only the newest (D-60). Each camera image gets the fused ball, aim point
+and spot of the matching control slot, projected on the laptop (F-VLT-38, D-63, D-64).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from typing import Any
 from common.config import Config
 from common.messages import NODES, CameraCalibration, GalvoStatus, MessageCodec, MonitorMessage, Observation, \
     Rejected, Target
+from monitor.overlay import FusedOverlay
 from monitor.plausibility import MIN_FRAME_RATE, WCET_MS, PlausibilityChecker
 
 _S = 1_000_000_000
@@ -39,6 +41,7 @@ _RUNS_MAX = 20                           # D-60
 _EVENTS_MAX = 50
 GALVO_STATUS_MAX_AGE_MS = 100.0          # F-VLT-25, D-50: two galvo status periods, then "status lost"
 _DASHBOARD = Path(__file__).resolve().parent / "dashboard" / "index.html"
+_PROFILE = Path(__file__).resolve().parent.parent / "config" / "camera_profile.json"
 
 
 def _node_of(msg: object) -> str:
@@ -61,8 +64,11 @@ def _seq_of(msg: object) -> int | None:
 
 class MonitorServer:
     def __init__(self, config: Config, bind_udp: tuple[str, int], bind_http: tuple[str, int],
-                 session_dir: Path = Path("monitor_sessions"), stale_after_s: float = 2.0) -> None:
+                 session_dir: Path = Path("monitor_sessions"), stale_after_s: float = 2.0,
+                 camera_profile: Path = _PROFILE) -> None:
         self._stale_ns = int(stale_after_s * _S)
+        image = json.loads(camera_profile.read_text())["image"]              # D-64: sensor size
+        self._overlay = FusedOverlay((image["width_px"], image["height_px"]), config.get("ball_radius_mm"))
         self._offset_limit_ms = config.get("clock_sync_limit_ms")
         self._pose_limit_px = config.get("pose_check_max_error_px")
         self._store_images = config.get("store_images")
@@ -126,7 +132,9 @@ class MonitorServer:
 
             if isinstance(msg, MonitorMessage):
                 state["latest"][msg.kind] = msg.payload
-                if msg.kind == "run_result":
+                if msg.kind == "slot":
+                    self._overlay.add_slot(msg.payload, t_arrival)
+                elif msg.kind == "run_result":
                     self._runs.appendleft({**msg.payload, "node": node, "session_id": msg.session_id})
                 elif msg.kind == "event":
                     p = msg.payload
@@ -197,6 +205,10 @@ class MonitorServer:
                     "mirror": dict(s["mirror"]),
                     "highlights": self._own_highlights(s),
                 }
+                if name.startswith("camera"):
+                    img = s["latest"].get("image")
+                    nodes[name]["fused"] = None if img is None else self._overlay.for_image(
+                        s["mirror"].get("CameraCalibration"), int(name[len("camera"):]), img, t_now)
             self._mismatch(nodes, "software_version")
             self._mismatch(nodes, "setup_revision")
             return {
@@ -359,13 +371,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, default=base / "config.toml")
     parser.add_argument("--http", default="127.0.0.1:8080", help="dashboard address (D-23: local browser only)")
     parser.add_argument("--session-dir", type=Path, default=Path("monitor_sessions"))
+    parser.add_argument("--profile", type=Path, default=base / "camera_profile.json", help="camera profile (sensor size)")
     args = parser.parse_args(argv)
     config = Config.load(args.config, "control")                    # D-26: shared keys only
     if config.get("monitor_host") is None:
         parser.error("the configuration has no monitor_host")
     _, udp_port = config.get("monitor_host")
     http_host, _, http_port = args.http.rpartition(":")
-    server = MonitorServer(config, ("0.0.0.0", udp_port), (http_host, int(http_port)), session_dir=args.session_dir)
+    server = MonitorServer(config, ("0.0.0.0", udp_port), (http_host, int(http_port)), session_dir=args.session_dir,
+                           camera_profile=args.profile)
     print(f"monitor: UDP {udp_port}, dashboard http://{args.http}/, session file {server.session_file}")
     try:
         server.serve_forever()
