@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 63
+revision: 65
 created: 2026-11-02T15:27
-updated: 2026-12-09T16:00
+updated: 2026-12-09T17:45
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -133,6 +133,8 @@ register: —
 | 2026-12-09 14:20 | VLT | synthesis | user decision | code follows v7: `calibration_valid` without default in `common/messages.py`; `sim/camera_node_sim.py` (camera team module, on the user's decision) sets it true; hand-built test Observations set it. 156 tests OK (1 expected failure). Synthesis rev 9, no longer stale |
 | 2026-12-09 15:00 | VLT | synthesis | user decisions | PR #32 merged (user); remaining control blocks on `vlt/control-node-remaining`, slice by slice; stand-in GalvoModel by the control team (D-38). Slice 1 (GalvoModel stand-in) green, synthesis rev 10 |
 | 2026-12-09 16:00 | VLT | synthesis | slice done | block 2: EffectSupervisor (spot, aiming error, hit, alarms, watchdog) wired into ControlNode, reported but not yet acted on; LaserRig simulates the spot (D-39 … D-41). 175 tests OK. Concept drift D-40: F-VLT-26/42 values need §10 keys in the next concept version. Synthesis rev 11 |
+| 2026-12-09 17:00 | VLT | concept | redo (draft) | concept v8 (version 0.8, rev 1, `status: in_progress`) drafted from v7@2 as a proposal: mirror commands instead of 3D targets (the fitted galvo model never reached the galvo node; the laser team's node already speaks `SET x y` in [-1, 1]). Changes F-VLT-5, F-VLT-9, F-VLT-13 texts, the Target fields, GalvoModel ownership (laser → control team), OutputStream/TargetGuard/GalvoNode/SimOutputStream; new keys `galvo_limits`, `galvo_orientation` and the D-40 keys. Needs the laser team's agreement and the sponsor's acceptance; current concept stays v7@2; nothing committed (RULES §6). Synthesis block 3 (GalvoCalibration) paused until decided |
+| 2026-12-09 17:45 | VLT | concept | user decision | v8 draft rev 2 adds the proposed `target.schema.json` (§10). The user had the draft committed on `vlt/control-node-remaining` so the laser team can read it — an exception to RULES §6 (only accepted versions are committed); the file stays `status: in_progress`, v7@2 stays the current concept |
 
 ## Open items for the Director
 
@@ -143,6 +145,7 @@ register: —
 - S7 part 1 done on branch `vlt/monitor` (2026-12-08). Concept v6 with the monitor interface additions accepted 2026-12-08; the branch is ready for a pull request. Part 2 (overlays of the fused position, chain statistics, cross-node checks, SessionRecorder, replay acceptance) follows the rest of S1.
 - Finding S7-1 fixed 2026-12-08 in `camera/sim_camera.py` (camera team module, changed on the user's decision): tell the camera team.
 - S1 control core done 2026-12-09 on `vlt/initial_control_node_implementation` (synthesis rev 8, committed, PR #32). Concept v7 accepted 2026-12-09 (OQ-18 option 1, `calibration_valid` required without default). Code follows v7 (synthesis rev 9; the change to `sim/camera_node_sim.py` was made on the user's decision — tell the camera team). Before the merge: the review of the message change by the camera, control and laser teams (§11.8). Next control blocks: GalvoModel (laser team, or a stand-in), EffectSupervisor, GalvoCalibration, full ModeMachine, RunScorer, ChainStats, SessionRecorder.
+- Concept v8 draft (2026-12-09, `VLT/20-concept.v8.md` rev 2, committed as a draft on `vlt/control-node-remaining` on the user's decision): mirror commands instead of 3D targets — take it to the laser team; accept or reject before synthesis block 3 continues.
 - The laser team's galvo node (`Laser_Galvo_Node`, Rust) does not speak the Target/GalvoStatus contract and has no TargetGuard/LaserPolicy rules; to be settled with the team (user, 2026-12-09).
 - Name the owner of `deploy/` (node image and setup scripts; NF-VLT-13, NF-VLT-28) before S8.
 - A-4: camera Observation schema now includes the approved stage stamps (M4 reporting, 2026-12-01); camera timing profile and reference bench plan are aligned too. Target/GalvoStatus schema alignment remains open before S1; runtime camera contract/adoption tests remain to be implemented.
