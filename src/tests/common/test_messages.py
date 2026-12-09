@@ -64,7 +64,7 @@ class MessageCodecTest(unittest.TestCase):
             "version 2": (fx.raw(fx.TARGET, schema_version=2), Target, "version"),
             "missing field": (fx.without(fx.TARGET, "arm_epoch"), Target, "field"),
             "extra field": (fx.raw(fx.TARGET, extra=1), Target, "field"),
-            "NaN": (fx.raw(fx.TARGET).replace(b'"x":298.4', b'"x":NaN'), Target, "non_finite"),
+            "NaN": (fx.raw(fx.TARGET).replace(b'"x":0.2134', b'"x":NaN'), Target, "non_finite"),
             "Infinity": (fx.raw(fx.OBSERVATION).replace(b'"u":312.4', b'"u":Infinity'), Observation, "non_finite"),
             "unknown camera": (fx.raw(fx.OBSERVATION, camera_id=3), Observation, "sender"),
             "unknown node": (fx.raw(fx.MONITOR_STATUS, node="laptop"), MonitorMessage, "sender"),
@@ -105,7 +105,7 @@ class MessageCodecTest(unittest.TestCase):
 
     def test_encode_rejects_non_finite(self) -> None:
         msg = self.codec.decode(fx.raw(fx.TARGET), Target)
-        bad = Target(**{**msg.__dict__, "position": (float("nan"), 0.0, 0.0)})
+        bad = Target(**{**msg.__dict__, "mirror": (float("nan"), 0.0)})
         with self.assertRaises(ValueError):
             self.codec.encode(bad)
 

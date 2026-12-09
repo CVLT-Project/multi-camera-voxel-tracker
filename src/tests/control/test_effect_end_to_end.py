@@ -10,7 +10,7 @@ import unittest
 
 import numpy as np
 
-from common.galvo_model import P_OX, GalvoModel
+from common.galvo_model import GalvoModel
 from sim.laser_rig import LaserRig
 from sim.lockstep import Lockstep
 from sim.s1_world import T0_NS, build_world, held_swing
@@ -62,9 +62,8 @@ class EffectEndToEndTest(unittest.TestCase):
         self.assertEqual(w.control.counts["run_completed"] + w.control.counts["run_aborted"], 0)
 
     def test_misaimed_galvo_raises_aiming_error_alarm(self) -> None:
-        p = GalvoModel.nominal(CUBE).params.copy()
-        p[P_OX] = 0.03                                                           # ≈ 1.7° offset: ≈ 80 mm off
-        truth = GalvoModel.nominal(CUBE).with_params(GalvoModel.nominal(CUBE).origin, p)
+        n = GalvoModel.nominal(CUBE)
+        truth = GalvoModel(n.origin, n.R, n.scale, (0.03, 0.0), n.spacing, CUBE)    # ≈ 1.7° offset: ≈ 80 mm off
         w, rec = self.run_world(truth=truth, seconds=3.0)
         alarms = [i for i, r in enumerate(rec) if r.effect.alarm == "aiming_error"]
         tracking = [i for i, r in enumerate(rec) if r.decision.mode.value == "TRACKING"]

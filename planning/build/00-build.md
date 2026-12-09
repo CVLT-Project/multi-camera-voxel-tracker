@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 68
+revision: 69
 created: 2026-11-02T15:27
-updated: 2026-12-09T19:30
+updated: 2026-12-09T21:00
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -37,7 +37,7 @@ register: —
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
 | 2 | concept | VLT/20-concept.v8.md (v7: VLT/20-concept.v7.md@2, v6: VLT/20-concept.v6.md@2, v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
-| 3 | synthesis | VLT/30-synthesis.md | stale | 12 | 2026-12-05T10:03 | | |
+| 3 | synthesis | VLT/30-synthesis.md | in_progress | 13 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
 ### Gates VLT
@@ -138,6 +138,7 @@ register: —
 | 2026-12-09 18:30 | VLT | synthesis | slice done | block 5 RunScorer ahead of blocks 3/4 (block 3 waits for v8, block 4 needs block 3): runs, release, end, hit/gap scoring, run_result; stillness from a position window because the filter speed is noisy on a still ball (D-43, R-3). 183 tests OK. Concept drift D-42: F-VLT-7 thresholds need keys. Synthesis rev 12 |
 | 2026-12-09 19:00 | VLT | concept | user decisions | v8 draft rev 3: galvo scan by search (spiral within `galvo_limits`), response measurement and closed-loop steering to the panel points, DLT initialization, refit per point — the user's idea, replacing the open-loop 27-point grid; **explicit F-VLT-42 exception for the search phase** (user); mirror spacing fixed from the laser team (`galvo_mirror_spacing_mm`); `galvo_orientation` dropped; new keys `galvo_search_max_s`, `galvo_search_step`, `galvo_settle_ms`; F-VLT-13 and F-VLT-42 texts, GalvoCalibration, GalvoModel, TargetBuilder.static, EffectSupervisor updated. Still proposed; v7@2 current |
 | 2026-12-09 19:30 | VLT | concept | accepted | the sponsor accepted v8 (chat): `VLT/20-concept.v8.md` rev 4, status done, current concept version 0.8 — mirror commands, GalvoModel on the control node, search-based galvo scan, F-VLT-42 search exception, new keys. `target.schema.json` replaced. Synthesis marked `stale`: blocks 1, 2 and 5 follow v7 (3D targets, angles); synthesis block 3 adapts them first. Concept committed before the code (RULES §6) |
+| 2026-12-09 21:00 | VLT | synthesis | slice done | Remaining blocks, 3: v8 adaptation (Target mirror fields, GalvoModel in commands with DLT start, TargetBuilder via the model, galvo stand-in output clamp, LaserRig) and GalvoCalibration (search, response, steering, fit; arming check), EffectSupervisor search hold (D-44 … D-47). Closed-loop scan 2.8 s, RMS 0.23 mm. 199 tests green. Finding D-47: with limits ±0.8 a galvo whose centre misses the cube fails the envelope check. Synthesis back to in_progress at rev 13 |
 
 ## Open items for the Director
 

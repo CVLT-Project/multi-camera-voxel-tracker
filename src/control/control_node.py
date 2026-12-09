@@ -86,6 +86,7 @@ class ControlNode:
         self.predictor = Predictor(config.get("ball_loss_grace_ms"))
         self.modes = ModeMachine(config, log)
         self.builder = TargetBuilder(config, session_id, self.setup_revision, clock)
+        self.builder.model = self.galvo_model
         self._horizon_ns = int(config.get("prediction_horizon_max_ms") * 1e6)
         self._configuration = _CONFIGURATION[config.get("dry_run")]
         self._recording = bool(config.get("record_session"))

@@ -11,6 +11,11 @@ cube_size_mm = { x = 400.0, y = 400.0, z = 400.0 }
 rest_position_mm = { x = 200.0, y = 200.0, z = 150.0 }
 ball_radius_mm = 20.0
 
+# v8: mirror commands (fraction of the DAC full scale) and the galvo scan. Limits enclose the cube's
+# command envelope of the reference installation (≈ ±0.6 x, −0.7 … 0.65 y with ±8.9° full scale).
+galvo_limits = { x_min = -0.8, x_max = 0.8, y_min = -0.8, y_max = 0.8 }
+galvo_mirror_spacing_mm = 10.0           # [estimated] until the laser team's value (OQ-4)
+
 pose_check_period_s = 1.0
 pose_check_max_error_px = 2.0
 

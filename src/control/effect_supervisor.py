@@ -50,6 +50,8 @@ class Effect(NamedTuple):
     hit: bool
     alarm: str | None
     watchdog_expired: bool
+    spot_cameras: int = 0                  # cameras that located the spot (GalvoCalibration, v8)
+    t_spot: Ns | None = None               # newest exposure used for the spot
 
 
 def _inside_disc(o: Observation) -> bool:
@@ -74,6 +76,7 @@ class EffectSupervisor:
         self._expired = False
         self._aim_since: Ns | None = None           # exposure of the first frame above the limit
         self.watchdog_origin_ns: Ns | None = None   # shared-clock origin, for the event details
+        self._searching = False
 
     # ---- inputs --------------------------------------------------------------------------
     def _to_mono(self, t: Ns) -> MonoNs:
@@ -129,7 +132,10 @@ class EffectSupervisor:
         limit = self._t_laser_change + self._off_delay_ns + FRAME_PERIOD_NS
         return any(o.spot is not None and o.t_exposure_ns - o.exposure_us * 500 > limit for o in usable.values())
 
-    def evaluate(self, usable: dict[int, Observation], ball: Fix | None, mode: Mode) -> Effect:
+    def evaluate(self, usable: dict[int, Observation], ball: Fix | None, mode: Mode,
+                 searching: bool = False) -> Effect:
+        """`searching`: GalvoCalibration.searching() — the F-VLT-42 search exception (v8): the watchdog
+        does not run; it starts at the first located spot, at the latest when the search ends."""
         spot, n_spot, t_spot = self._spot(usable, ball)
         err: Mm | None = None
         if spot is not None and ball is not None and spot != self.galvo.origin:
@@ -139,7 +145,12 @@ class EffectSupervisor:
 
         tracking_on = mode in ARMED_MODES and self.laser_on
         # watchdog (F-VLT-42): a valid measurement moves the origin to its exposure
-        if self.laser_on and not self._expired:
+        if searching and self.laser_on:
+            self._origin_mono, self.watchdog_origin_ns = None, None
+        elif self._searching and self.laser_on and self._origin_mono is None:
+            self._origin_mono, self.watchdog_origin_ns = self.clock.mono(), self.clock.now()
+        self._searching = searching
+        if self.laser_on and not self._expired and not searching:
             valid = (err is not None) if mode in ARMED_MODES else (
                 mode in SCAN_MODES and spot is not None and n_spot >= 2 and ball is None)
             if valid and t_spot is not None:
@@ -166,4 +177,4 @@ class EffectSupervisor:
             alarm = "spot_outside_cube"               # F-VLT-26, T3
         elif self._aim_since is not None and self.clock.now() - self._aim_since >= AIM_ERROR_PERSIST_NS:
             alarm = "aiming_error"                    # F-VLT-26, T6
-        return Effect(spot, err, hit, alarm, self._expired)
+        return Effect(spot, err, hit, alarm, self._expired, n_spot, t_spot)

@@ -11,6 +11,10 @@ never after its expiry; a laser-off target acts on reception; no fresh valid tar
 `laser_timeout_ms` (local monotonic clock) → laser off and the epoch blocked; the first epoch
 of a new control session is blocked; GalvoStatus on each newly applied target and at least
 every 50 ms.
+
+v8: `command(t)` is the mirror command on the output at time t — the OutputStream's
+c + ċ·dt + ½c̈·dt² of the applied target, clamped to `galvo_limits` (F-VLT-9). The node holds
+no galvo model.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ class GalvoNodeSim:
         self._block_ns = int(config.get("galvo_block_ms") * 1e6)
         self._timeout_ns = int(config.get("laser_timeout_ms") * 1e6)
         self._transport_ns = int(config.get("target_transport_max_age_ms") * 1e6)
+        self._limits = config.get("galvo_limits")
         self._next: Ns = clock.now()
         self._seq = 0
         self._pending: Target | None = None           # newest accepted, maybe not yet due
@@ -58,6 +63,16 @@ class GalvoNodeSim:
         self.applied: list[Applied] = []
         self.rejected: Counter[str] = Counter()
         self.statuses_sent = 0
+
+    def command(self, t: Ns) -> tuple[float, float] | None:
+        """Mirror command on the output at t (v8 OutputStream), None before the first target."""
+        tgt = self.current
+        if tgt is None:
+            return None
+        dt = (t - tgt.t_place_ns) / 1e9
+        x0, x1, y0, y1 = self._limits
+        cx, cy = (c + r * dt + 0.5 * a * dt * dt for c, r, a in zip(tgt.mirror, tgt.mirror_rate, tgt.mirror_accel))
+        return min(max(cx, x0), x1), min(max(cy, y0), y1)
 
     def next_time(self) -> Ns:
         return self._next

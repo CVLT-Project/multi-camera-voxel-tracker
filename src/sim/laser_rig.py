@@ -1,8 +1,8 @@
 """Simulated laser spot for the control tests (LaserRig, control team, D-39).
 
-Where the real laser would land: the galvo stand-in's current target is turned into mirror angles
-with the galvo node's own model (`command`), and the beam of the physical galvo (`truth`, may differ:
-misaim, blocked mirror, offset) goes into the scene. The spot is the first surface the beam hits:
+Where the real laser would land (v8): the galvo stand-in's mirror command on the output goes
+through the physical galvo (`truth`, a GalvoModel that may differ from the control node's model:
+misaim, moved galvo, offset) into the scene. The spot is the first surface the beam hits:
 the ball sphere, else the floor or one of the two far walls of the cube, else the room floor
 (z = 0 plane, possibly outside the cube). Camera visibility: a spot on the ball is seen only by
 cameras on its lit side; occlusion by the ball is otherwise ignored.
@@ -38,25 +38,16 @@ def _sphere(origin: np.ndarray, d: np.ndarray, centre: np.ndarray, r: float) -> 
 
 class LaserRig:
     def __init__(self, galvo_sim: Any, scenario: Any, cube_size: Vec3, ball_radius_mm: Mm,
-                 truth: GalvoModel | None = None, command: GalvoModel | None = None) -> None:
+                 truth: GalvoModel | None = None) -> None:
         self.galvo = galvo_sim
         self.scenario = scenario
         self.size = np.asarray(cube_size, float)
         self.radius = float(ball_radius_mm)
-        self.command = command or GalvoModel.nominal(tuple(cube_size))      # what the galvo node uses
-        self.truth = truth or self.command                                  # the physical galvo
+        self.truth = truth or GalvoModel.nominal(tuple(cube_size))          # the physical galvo
         self.enabled = True                                                 # False: spot never seen
 
-    def _aim(self, t: Ns) -> Vec3 | None:
-        tgt = self.galvo.current
-        if tgt is None or not self.galvo.laser_on:
-            return None
-        dt = (t - tgt.t_place_ns) / 1e9
-        return tuple(p + v * dt + 0.5 * a * dt * dt                         # type: ignore[return-value]
-                     for p, v, a in zip(tgt.position, tgt.velocity, tgt.acceleration))
-
-    def beam_spot(self, angles: tuple[float, float], t: Ns) -> Spot | None:
-        ray = self.truth.beam(*angles)
+    def beam_spot(self, command: tuple[float, float], t: Ns) -> Spot | None:
+        ray = self.truth.beam(*command)
         o, d = np.asarray(ray.origin, float), np.asarray(ray.direction, float)
         ball = self.scenario.ball(t)
         if ball is not None:
@@ -86,10 +77,10 @@ class LaserRig:
     def spot(self, t: Ns) -> Spot | None:
         if not self.enabled:
             return None
-        aim = self._aim(t)
-        if aim is None:
+        if not self.galvo.laser_on:
             return None
-        return self.beam_spot(self.command.angles(aim), t)
+        c = self.galvo.command(t)
+        return None if c is None else self.beam_spot(c, t)
 
     @staticmethod
     def visible(spot: Spot, camera_position: Vec3) -> bool:

@@ -171,6 +171,23 @@ class EffectSupervisorTest(unittest.TestCase):
         self.clock.advance(150 * MS)
         self.assertFalse(eff2.evaluate({}, None, Mode.CALIBRATING_GALVO).watchdog_expired)
 
+    def test_watchdog_held_while_searching(self) -> None:
+        """F-VLT-42 search exception (v8): no expiry while searching; 500 ms from the first spot found."""
+        self.eff.laser_state(self.status(True, T0))
+        for _ in range(30):                                            # 3 s of search, spot never seen
+            self.clock.advance(100 * MS)
+            self.assertFalse(self.eff.evaluate({}, None, Mode.CALIBRATING_GALVO, searching=True).watchdog_expired)
+        t = self.clock.now()
+        two = self.obs(t - 10 * MS, ball=None, spot=(100.0, 300.0, 0.0), cids=(0, 1))
+        e = self.eff.evaluate(two, None, Mode.CALIBRATING_GALVO, searching=True)   # found in this slot
+        self.assertEqual((e.spot_cameras, e.t_spot), (2, t - 10 * MS))
+        self.clock.advance(10 * MS)
+        self.assertFalse(self.eff.evaluate({}, None, Mode.CALIBRATING_GALVO).watchdog_expired)
+        self.clock.advance(480 * MS)
+        self.assertFalse(self.eff.evaluate({}, None, Mode.CALIBRATING_GALVO).watchdog_expired)
+        self.clock.advance(30 * MS)                                    # > 500 ms after the search ended
+        self.assertTrue(self.eff.evaluate({}, None, Mode.CALIBRATING_GALVO).watchdog_expired)
+
 
 if __name__ == "__main__":
     unittest.main()

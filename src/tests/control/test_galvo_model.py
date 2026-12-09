@@ -1,4 +1,4 @@
-"""GalvoModel stand-in (D-38): geometry round trip, envelope, DAC codes, fit from a scan."""
+"""GalvoModel (D-38, v8): command round trip, envelope, DLT initialization, fit from scan points."""
 
 from __future__ import annotations
 
@@ -8,13 +8,13 @@ import unittest
 
 import numpy as np
 
-from common.galvo_model import DAC_MAX, FULL_SCALE_RAD, N_PARAMS, P_OX, P_SPACING, P_SX, GalvoModel
+from common.galvo_model import GalvoModel, look_at
 
 CUBE = (400.0, 400.0, 400.0)
 
 
 def scan_points() -> list[tuple[float, float, float]]:
-    """§11.5 scan grid: u/v ∈ {20, 200, 380} on the floor and the far x / y walls (27 points)."""
+    """§11.5 grid: u/v ∈ {20, 200, 380} on the floor and the far x / y walls (27 points)."""
     g = (20.0, 200.0, 380.0)
     pts = [(u, v, 0.0) for u in g for v in g]
     pts += [(400.0, u, v) for u in g for v in g]
@@ -22,61 +22,68 @@ def scan_points() -> list[tuple[float, float, float]]:
     return pts
 
 
-def true_model() -> GalvoModel:
-    """A 'real' galvo that differs from the nominal one: moved, turned, other spacing/scale/offset."""
-    p = np.zeros(N_PARAMS)
-    p[0:3] = (0.004, -0.006, 0.01)
-    p[P_SPACING], p[P_SX], p[P_SX + 1] = 13.0, 1.03, 0.97
-    p[P_OX], p[P_OX + 1] = 0.002, -0.003
-    return GalvoModel((-1585.0, -1620.0, 2010.0), p, CUBE)
+def true_model(signs: tuple[int, int] = (1, -1)) -> GalvoModel:
+    """A 'real' galvo unlike the nominal one: moved, turned, other scale/offset, y axis mirrored."""
+    origin = (-1585.0, -1620.0, 2010.0)
+    R = look_at(origin, (215.0, 180.0, 190.0))
+    s = math.radians(8.9)
+    return GalvoModel(origin, R, (signs[0] * s * 1.03, signs[1] * s * 0.97), (0.002, -0.003), 10.0, CUBE)
+
+
+def measured(truth: GalvoModel, commands, sigma: float = 0.3, seed: int = 3):
+    """Spots where the true beam meets the planned surface point's plane, with noise."""
+    rng = random.Random(seed)
+    out = []
+    for cmd, p in commands:
+        ray = truth.beam(*cmd)
+        o, d = np.asarray(ray.origin), np.asarray(ray.direction)
+        axis = 2 if p[2] == 0.0 else (0 if p[0] == 400.0 else 1)
+        t = (p[axis] - o[axis]) / d[axis]
+        s = o + t * d + np.array([rng.gauss(0, sigma) for _ in range(3)])
+        s[axis] = p[axis]
+        out.append((cmd, tuple(float(c) for c in s)))
+    return out
 
 
 class GalvoModelTest(unittest.TestCase):
-    def test_angles_then_beam_passes_through_point(self) -> None:
+    def test_command_then_beam_passes_through_point(self) -> None:
         for m in (GalvoModel.nominal(CUBE), true_model()):
-            for p in [(0, 0, 0), (400, 400, 400), (200, 200, 150), (380, 20, 300)]:
-                ax, ay = m.angles(p)
-                self.assertLess(GalvoModel.line_distance(m.beam(ax, ay), p), 1e-6)
+            for p in scan_points() + [(200.0, 200.0, 200.0)]:
+                c = m.command(p)
+                self.assertLess(GalvoModel.line_distance(m.beam(*c), p), 1e-6)
 
-    def test_envelope_inside_dac_range_and_clips(self) -> None:
+    def test_envelope_inside_full_scale_and_clipping(self) -> None:
         m = GalvoModel.nominal(CUBE)
         x0, x1, y0, y1 = m.envelope
-        self.assertTrue(all(abs(a) < FULL_SCALE_RAD for a in m.envelope))     # NF-VLT-32 margin, §11.5
-        self.assertGreater(max(abs(x0), x1, abs(y0), y1), math.radians(5.0))
-        ax, ay = m.angles((5000.0, -3000.0, 200.0))                            # far outside → clipped
-        self.assertTrue(x0 <= ax <= x1 and y0 <= ay <= y1)
-        self.assertTrue(ax in (x0, x1) or ay in (y0, y1))
+        self.assertTrue(all(abs(v) < 0.8 for v in m.envelope), m.envelope)    # inside the config limits
+        self.assertTrue(x0 < 0 < x1 and y0 < 0 < y1)
+        cx, cy = m.command((5000.0, -3000.0, 200.0))                           # far outside → clipped
+        self.assertTrue(x0 <= cx <= x1 and y0 <= cy <= y1)
 
-    def test_samples(self) -> None:
-        m = GalvoModel.nominal(CUBE)
-        self.assertEqual(m.samples(0.0, 0.0), (0, 0))
-        self.assertEqual(m.samples(FULL_SCALE_RAD, -FULL_SCALE_RAD), (DAC_MAX, -DAC_MAX))
-        self.assertEqual(m.samples(1.0, -1.0), (DAC_MAX, -DAC_MAX))             # clipped
-        cx, _ = m.samples(FULL_SCALE_RAD / 2, 0.0)
-        self.assertAlmostEqual(cx / DAC_MAX, 0.5, places=6)
+    def test_initial_without_prior_knowledge(self) -> None:
+        truth = true_model()
+        pts = measured(truth, [(truth.command(p), p) for p in scan_points()[:6] + scan_points()[9:12]])
+        m = GalvoModel.initial(pts, 10.0, CUBE)
+        self.assertLess(math.dist(m.origin, truth.origin), 400.0)               # depth weakly observable at 3 m
+        self.assertLess(m.rms(pts), 10.0)                                       # good start for the fit
+
+    def test_initial_needs_two_planes(self) -> None:
+        truth = true_model()
+        floor = measured(truth, [(truth.command(p), p) for p in scan_points()[:9]])
         with self.assertRaises(ValueError):
-            m.samples(float("nan"), 0.0)
+            GalvoModel.initial(floor[:5], 10.0, CUBE)
+        with self.assertRaises(ValueError):
+            GalvoModel.initial(floor, 10.0, CUBE)
 
-    def test_fit_recovers_true_model_from_scan(self) -> None:
-        truth, nominal, rng = true_model(), GalvoModel.nominal(CUBE), random.Random(3)
-        pts = []
-        for p in scan_points():
-            ax, ay = nominal.angles(p)                       # the scan commands nominal angles
-            r = truth.beam(ax, ay)                           # where the real beam goes
-            # spot = intersection with the panel the point lies on, plus 0.5 mm located noise
-            axis = 2 if p[2] == 0.0 else (0 if p[0] == 400.0 else 1)
-            t = (p[axis] - r.origin[axis]) / r.direction[axis]
-            spot = tuple(o + t * d + rng.gauss(0.0, 0.5) for o, d in zip(r.origin, r.direction))
-            pts.append(((ax, ay), spot))
-        before = math.sqrt(sum(GalvoModel.line_distance(nominal.beam(*a), s) ** 2 for a, s in pts) / len(pts))
-        model, rms = GalvoModel.fit(pts, nominal)
-        self.assertGreater(before, 10.0)
-        self.assertLess(rms, 1.5)                            # ≤ galvo_fit_max_residual_mm (3 mm)
-        for p in [(200, 200, 150), (100, 300, 250), (350, 50, 50)]:   # aim with the fitted model
-            ax, ay = model.angles(p)
-            self.assertLess(GalvoModel.line_distance(truth.beam(ax, ay), p), 2.0)
+    def test_fit_from_initial_recovers_the_galvo(self) -> None:
+        truth = true_model()
+        pts = measured(truth, [(truth.command(p), p) for p in scan_points()])
+        model, rms = GalvoModel.fit(pts, GalvoModel.initial(pts, 10.0, CUBE))
+        self.assertLess(rms, 1.0)
+        for p in scan_points() + [(200.0, 200.0, 200.0), (100.0, 300.0, 50.0)]:
+            self.assertLess(GalvoModel.line_distance(truth.beam(*model.command(p)), p), 1.0)
 
-    def test_fit_needs_points(self) -> None:
+    def test_fit_needs_six_points(self) -> None:
         with self.assertRaises(ValueError):
             GalvoModel.fit([((0.0, 0.0), (0.0, 0.0, 0.0))] * 5, GalvoModel.nominal(CUBE))
 

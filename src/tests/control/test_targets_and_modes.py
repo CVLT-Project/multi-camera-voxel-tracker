@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import unittest
 
+from common.galvo_model import GalvoModel
 from common.messages import MAX_LOOP_DATAGRAM_BYTES, GalvoStatus, MessageCodec, Purpose
 from control.mode_machine import Facts, Mode, ModeMachine
 from control.predictor import Kinematic
@@ -18,6 +20,8 @@ class TargetBuilderTest(unittest.TestCase):
     def setUp(self) -> None:
         self.clock = sim_clock()
         self.tb = TargetBuilder(control_config(), "a" * 32, "b" * 64, self.clock)
+        self.model = GalvoModel.nominal((400.0, 400.0, 400.0))
+        self.tb.model = self.model
         self.k = Kinematic((200.0, 200.0, 150.0), (100.0, 0.0, 0.0), (0.0, 0.0, -50.0), T0 + 5 * MS)
 
     def test_track_times_and_expiry(self) -> None:
@@ -25,7 +29,7 @@ class TargetBuilderTest(unittest.TestCase):
         self.assertEqual(t.t_place_ns, T0 + 5 * MS)
         self.assertEqual(t.t_valid_until_ns, T0 + 5 * MS + 10 * MS + 2 * MS)        # t_place + period + g
         self.assertEqual((t.purpose, t.laser_on, t.arm_epoch), (Purpose.TRACK, True, 3))
-        self.assertEqual(t.position, self.k.p)
+        self.assertEqual(t.mirror, self.model.command(self.k.p))
         t = self.tb.track(self.k, T0, t_source=T0 - 35 * MS, laser=True, epoch=3)
         self.assertEqual(t.t_valid_until_ns, T0 + 10 * MS)                          # source + 45 ms
         self.assertIsNone(self.tb.track(self.k, T0, t_source=T0 - 40 * MS, laser=True, epoch=3))
@@ -34,9 +38,11 @@ class TargetBuilderTest(unittest.TestCase):
     def test_idle_and_static(self) -> None:
         codec = MessageCodec()
         idle = self.tb.idle(T0, epoch=2)
-        self.assertEqual((idle.purpose, idle.laser_on, idle.position), (Purpose.IDLE, False, (200.0, 200.0, 200.0)))
+        self.assertEqual((idle.purpose, idle.laser_on), (Purpose.IDLE, False))
+        self.assertEqual(idle.mirror, self.model.command((200.0, 200.0, 200.0)))
         self.assertEqual(idle.t_valid_until_ns - idle.t_place_ns, 12 * MS)
-        st = self.tb.static((380.0, 200.0, 0.0), T0, Purpose.CHECK, True, 4, dwell_ms=250)
+        st = self.tb.static((0.31, -0.12), T0, Purpose.CHECK, True, 4, dwell_ms=250)
+        self.assertEqual((st.mirror, st.mirror_rate, st.mirror_accel), ((0.31, -0.12), (0.0, 0.0), (0.0, 0.0)))
         self.assertEqual(st.t_valid_until_ns - st.t_place_ns, 250 * MS)
         self.assertEqual(st.seq, idle.seq + 1)
         self.tb._seq = 0xFFFFFFFF                                                    # noqa: SLF001
@@ -44,6 +50,25 @@ class TargetBuilderTest(unittest.TestCase):
         self.assertEqual(self.tb.idle(T0).seq, 0)
         for t in (idle, st, self.tb.track(self.k, T0, T0, True, 1)):
             self.assertLessEqual(len(codec.encode(t)), MAX_LOOP_DATAGRAM_BYTES)
+
+    def test_mirror_rate_and_accel_follow_the_path(self) -> None:
+        """c + ċ·dt + ½c̈·dt² (what the galvo node outputs) stays on the model's command of the path."""
+        t = self.tb.track(self.k, T0, T0, True, 1)
+        p, v, a = self.k.p, (900.0, -400.0, 300.0), (0.0, 0.0, -9810.0)
+        c, rate, acc = self.tb.mirror(p, v, a)
+        for dt in (0.005, 0.0125):
+            q = tuple(pi + vi * dt + 0.5 * ai * dt * dt for pi, vi, ai in zip(p, v, a))
+            want = self.model.command(q)
+            got = tuple(ci + ri * dt + 0.5 * ai * dt * dt for ci, ri, ai in zip(c, rate, acc))
+            ray = self.model.beam(*got)
+            self.assertLess(GalvoModel.line_distance(ray, q), 0.05, (dt, want, got))   # mm at the ball
+        self.assertTrue(all(math.isfinite(x) for x in (*t.mirror_rate, *t.mirror_accel)))
+
+    def test_without_model(self) -> None:
+        self.tb.model = None
+        self.assertEqual(self.tb.idle(T0).mirror, (0.0, 0.0))
+        with self.assertRaises(ValueError):
+            self.tb.track(self.k, T0, T0, True, 1)
 
 
 def galvo(kill: bool) -> GalvoStatus:
