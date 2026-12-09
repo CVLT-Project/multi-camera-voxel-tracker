@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 67
+revision: 68
 created: 2026-11-02T15:27
-updated: 2026-12-09T19:00
+updated: 2026-12-09T19:30
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -36,8 +36,8 @@ register: —
 | Stage | Skill | File | Status | Current revision | Started | Finished | Minutes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
-| 2 | concept | VLT/20-concept.v7.md (v6: VLT/20-concept.v6.md@2, v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
-| 3 | synthesis | VLT/30-synthesis.md | in_progress | 12 | 2026-12-05T10:03 | | |
+| 2 | concept | VLT/20-concept.v8.md (v7: VLT/20-concept.v7.md@2, v6: VLT/20-concept.v6.md@2, v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
+| 3 | synthesis | VLT/30-synthesis.md | stale | 12 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
 ### Gates VLT
@@ -137,6 +137,7 @@ register: —
 | 2026-12-09 17:45 | VLT | concept | user decision | v8 draft rev 2 adds the proposed `target.schema.json` (§10). The user had the draft committed on `vlt/control-node-remaining` so the laser team can read it — an exception to RULES §6 (only accepted versions are committed); the file stays `status: in_progress`, v7@2 stays the current concept |
 | 2026-12-09 18:30 | VLT | synthesis | slice done | block 5 RunScorer ahead of blocks 3/4 (block 3 waits for v8, block 4 needs block 3): runs, release, end, hit/gap scoring, run_result; stillness from a position window because the filter speed is noisy on a still ball (D-43, R-3). 183 tests OK. Concept drift D-42: F-VLT-7 thresholds need keys. Synthesis rev 12 |
 | 2026-12-09 19:00 | VLT | concept | user decisions | v8 draft rev 3: galvo scan by search (spiral within `galvo_limits`), response measurement and closed-loop steering to the panel points, DLT initialization, refit per point — the user's idea, replacing the open-loop 27-point grid; **explicit F-VLT-42 exception for the search phase** (user); mirror spacing fixed from the laser team (`galvo_mirror_spacing_mm`); `galvo_orientation` dropped; new keys `galvo_search_max_s`, `galvo_search_step`, `galvo_settle_ms`; F-VLT-13 and F-VLT-42 texts, GalvoCalibration, GalvoModel, TargetBuilder.static, EffectSupervisor updated. Still proposed; v7@2 current |
+| 2026-12-09 19:30 | VLT | concept | accepted | the sponsor accepted v8 (chat): `VLT/20-concept.v8.md` rev 4, status done, current concept version 0.8 — mirror commands, GalvoModel on the control node, search-based galvo scan, F-VLT-42 search exception, new keys. `target.schema.json` replaced. Synthesis marked `stale`: blocks 1, 2 and 5 follow v7 (3D targets, angles); synthesis block 3 adapts them first. Concept committed before the code (RULES §6) |
 
 ## Open items for the Director
 
@@ -147,7 +148,7 @@ register: —
 - S7 part 1 done on branch `vlt/monitor` (2026-12-08). Concept v6 with the monitor interface additions accepted 2026-12-08; the branch is ready for a pull request. Part 2 (overlays of the fused position, chain statistics, cross-node checks, SessionRecorder, replay acceptance) follows the rest of S1.
 - Finding S7-1 fixed 2026-12-08 in `camera/sim_camera.py` (camera team module, changed on the user's decision): tell the camera team.
 - S1 control core done 2026-12-09 on `vlt/initial_control_node_implementation` (synthesis rev 8, committed, PR #32). Concept v7 accepted 2026-12-09 (OQ-18 option 1, `calibration_valid` required without default). Code follows v7 (synthesis rev 9; the change to `sim/camera_node_sim.py` was made on the user's decision — tell the camera team). Before the merge: the review of the message change by the camera, control and laser teams (§11.8). Next control blocks: GalvoModel (laser team, or a stand-in), EffectSupervisor, GalvoCalibration, full ModeMachine, RunScorer, ChainStats, SessionRecorder.
-- Concept v8 draft (2026-12-09, `VLT/20-concept.v8.md` rev 3, with the search-based galvo scan and the F-VLT-42 search exception, committed as a draft on `vlt/control-node-remaining` on the user's decision): mirror commands instead of 3D targets — take it to the laser team; accept or reject before synthesis block 3 continues.
+- Concept v8 accepted 2026-12-09 (mirror commands, search-based galvo scan). The laser team's node must speak the new Target (`mirror*`) — tell them; their review of the message change follows §11.8.
 - The laser team's galvo node (`Laser_Galvo_Node`, Rust) does not speak the Target/GalvoStatus contract and has no TargetGuard/LaserPolicy rules; to be settled with the team (user, 2026-12-09).
 - Name the owner of `deploy/` (node image and setup scripts; NF-VLT-13, NF-VLT-28) before S8.
 - A-4: camera Observation schema now includes the approved stage stamps (M4 reporting, 2026-12-01); camera timing profile and reference bench plan are aligned too. Target/GalvoStatus schema alignment remains open before S1; runtime camera contract/adoption tests remain to be implemented.

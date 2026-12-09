@@ -14,9 +14,9 @@
     "t_source_ns",
     "t_place_ns",
     "t_valid_until_ns",
-    "position",
-    "velocity",
-    "acceleration",
+    "mirror",
+    "mirror_rate",
+    "mirror_accel",
     "arm_epoch",
     "laser_on"
   ],
@@ -60,65 +60,17 @@
     "t_valid_until_ns": {
       "$ref": "#/$defs/time"
     },
-    "position": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "x",
-        "y",
-        "z"
-      ],
-      "properties": {
-        "x": {
-          "type": "number"
-        },
-        "y": {
-          "type": "number"
-        },
-        "z": {
-          "type": "number"
-        }
-      }
+    "mirror": {
+      "$ref": "#/$defs/xy",
+      "description": "commanded mirror position at t_place_ns, fraction of the DAC full scale; nominally -1 ... 1 (left channel = x, right = y, as the laser team's SET); the galvo node clamps to galvo_limits (F-VLT-9)"
     },
-    "velocity": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "vx",
-        "vy",
-        "vz"
-      ],
-      "properties": {
-        "vx": {
-          "type": "number"
-        },
-        "vy": {
-          "type": "number"
-        },
-        "vz": {
-          "type": "number"
-        }
-      }
+    "mirror_rate": {
+      "$ref": "#/$defs/xy",
+      "description": "1/s at t_place_ns, for interpolation (ADR-VLT-009/011)"
     },
-    "acceleration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "ax",
-        "ay",
-        "az"
-      ],
-      "properties": {
-        "ax": {
-          "type": "number"
-        },
-        "ay": {
-          "type": "number"
-        },
-        "az": {
-          "type": "number"
-        }
-      }
+    "mirror_accel": {
+      "$ref": "#/$defs/xy",
+      "description": "1/s^2 at t_place_ns; zero when not predicted"
     },
     "arm_epoch": {
       "type": "integer",
@@ -133,7 +85,23 @@
     "time": {
       "type": "string",
       "pattern": "^-?(0|[1-9][0-9]{0,18})$"
+    },
+    "xy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      }
     }
   },
-  "description": "Control node -> galvo node, UDP to ports.target (default 5020), one per fusion slot in every mode (20-concept.v3.md §10, §11.1). int64 times as decimal strings in the shared clock (ns); position in cube mm (the galvo node clamps, F-VLT-9), velocity mm/s, acceleration mm/s^2; all numbers finite. UTF-8 JSON <=1400 bytes."
+  "description": "Control node -> galvo node, UDP to ports.target (default 5020), one per fusion slot in every mode (20-concept.v8.md §10, §11.1). int64 times as decimal strings in the shared clock (ns); mirror commands as a fraction of the DAC full scale (the galvo node clamps to galvo_limits, F-VLT-9, and maps linearly to DAC codes), rate 1/s, acceleration 1/s^2; all numbers finite. UTF-8 JSON <=1400 bytes."
 }
