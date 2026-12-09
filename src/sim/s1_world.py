@@ -161,7 +161,7 @@ def build_world(config: Config, setup: Any, transport: str = "memory", scenario:
                 cameras: tuple[int, ...] = (0,), camera_factory: CameraFactory | None = None,
                 start_before_ns: int = 0, monitor: Any = None, log: Any = None,
                 log_dir: Path | None = None, galvo_model: Any = "nominal", galvo_truth: Any = None,
-                galvo_calibration_path: Path | None = None) -> World:
+                galvo_calibration_path: Path | None = None, recorder: Any = None) -> World:
     """`cameras`: camera IDs to simulate; `camera_factory`: builds each camera participant (default:
     the camera team's CameraNodeSim, one camera). `start_before_ns`: the clock starts this long
     before the scenario's t0 (hold, warm-up). `monitor`: a MonitorLink-like object, True for a real
@@ -228,6 +228,7 @@ def build_world(config: Config, setup: Any, transport: str = "memory", scenario:
         galvo_model = truth
     health = NodeHealth(clock, setup.revision) if monitor is not None else None
     control = ControlNode(config, setup, clock, links, log, monitor or NullMonitor(), session_id, health,
-                          galvo_calibration_path=galvo_calibration_path, galvo_model=galvo_model)
+                          galvo_calibration_path=galvo_calibration_path, galvo_model=galvo_model,
+                          recorder=recorder)
     driver = SlotDriver(control.step, clock, int(config.get("fusion_period_ms") * 1e6))
     return World(clock, cams, control, galvo, driver, scenario, closers, rig)

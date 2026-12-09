@@ -2,9 +2,9 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 14
+revision: 15
 created: 2026-12-05T10:03
-updated: 2026-12-09T23:00
+updated: 2026-12-10T01:00
 input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
 feature: VLT
 git: yes
@@ -335,6 +335,12 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 | D-50 | Safety faults the text names, mapped to facts | kill switch; galvo restart (new galvo session after the first); galvo status lost (> 100 ms); galvo unsynced; alarm (F-VLT-16/26) and F-VLT-42 expiry while tracking (both latch); setup invalid; < 2 cameras present; galvo laser-off reason appearing in {timeout, link_error, non_finite, clamped_invalid, safe} (target timeout, output stream F-VLT-15); ball lost > `ball_loss_grace_ms`. No transition out of SAFE in the slot of the fault. An alarm in SAFE still latches. F-VLT-42 expiry or a failed outcome in a scan or check fails it (no fault). Scan failures are counted **consecutively** (a passed scan resets them, F-VLT-13 "2 consecutive"); once exhausted, SAFE stays until restart (no further scan, and no check loop). | The concept says the counter is reset only at a start; F-VLT-13 says "consecutive" — the requirement wins; reported. |
 | D-51 | Dry runs (F-VLT-33) | `laser_disabled` and `galvo_disabled`: no spot can be measured, so START → READY without a calibration and the arming check passes at once (`check_skipped` event); the laser is never allowed. | F-VLT-33: "a full run produces tracking data". |
 | D-52 | No calibration after SAFE | SAFE → READY (diagram); READY → ARMING_CHECK; the check fails at once with `no_galvo_calibration` → CALIBRATING_GALVO. | Stays inside the transitions F-VLT-41 allows (no SAFE → CALIBRATING_GALVO edge). |
+| D-53 | ChainStats stages from the timestamps the nodes have | `camera_input` (t_readout − t_exposure, budget 6 ms), `camera_action` (t_sent − t_readout, 4 ms), `to_control` (drain time − t_sent: transmission **and** the wait for the step, 12 ms — the links keep no per-datagram receive stamp), `control_action` (Target t_created − drain time, 1 ms), `to_galvo` (GalvoStatus t_applied − t_created: transmission and the wait for t_place, 4 ms), `end_to_end` (t_applied − t_exposure). Chain stages from the camera with the oldest exposure used, so they add up exactly; each camera's own stages as `cameraN/<stage>`; a camera counts only with a new frame. The wait for the next frame and the mirror settling are not visible (NF-VLT-29). | F-VLT-39 lists stages the stamps can only partly separate. |
+| D-54 | Where the statistics go | `ControlNode.chain`: snapshots for 1 s / run / session (count, min, max, mean, std, p50, p95, p99, shares, 1 ms histogram with the 45 ms limit and stage budgets, deadline misses, targets never applied); the run snapshot is kept at each run end (`last_run_chain`). Showing and saving them on the laptop is S7 part 2 (no new monitor payload field now). | The monitor side is a later slice; §11.1 payloads stay unchanged. |
+| D-55 | Size bound of a recording | 512 MB per session (module constant; no §10 key); at the bound one `limit` record, then nothing; queue full → record dropped and counted. A recording with a limit or drops is marked incomplete by the reader. File `session-<session_id>.vltr` in `--log-dir` when `record_session` is set. | F-VLT-32 asks for a bound, not a value. |
+| D-56 | Recording format and replay | Length-prefixed records (`VLTR`, kind, t, mono, length): per slot the clock (t_start, mono, sync) and the three drain results (messages as wire bytes, rejected counts, new sessions), then Target, Decision, Effect and mode events; at the start the session header and the galvo model. `sim/replay.replay_recording` feeds them through a fresh ControlNode on a clock frozen at each slot start and compares decisions, targets and alarms. Exact for simulated sessions; on hardware the clock moves inside a step, so a decision on a time boundary can differ by one slot. | Concept: "Replay reads it back"; the format is synthesis's. |
+| D-57 | F-VLT-42 "without a ball" during a scan or check | A located spot counts unless it lies within ball radius + 10 mm of the fused ball (same rule as GalvoCalibration); before, any ball in view voided every measurement. | Found by the recording test: with the ball hanging in the cube the scan failed by F-VLT-42 after 0.5 s. |
+| D-58 | EventLog safety kinds | The names ModeMachine and ControlNode emit (`safe`, `armed`, `disarmed`, `latched`, `safety_fault`, scan and check events, `diagnostic`) are added to the kinds written beyond the size bound. | The S1 list used other names (`safe_state`, `arm`, …) than the code emits. |
 
 **Unit tests** — `src/tests/control/`
 
@@ -572,6 +578,14 @@ _Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks 
 - **Numbers (world, σ 0.5 px):** first start without calibration: scan 3.2 s, then READY, arming check ≈ 70 ms, TRACKING; restart loads the stored model, no scan. Kill switch mid-scan: SAFE ≤ 100 ms, scan aborted, nothing stored. Covered galvo (search limit 2 s in the test profile): two attempts with a new epoch each, laser off between, SAFE `galvo_scan_exhausted`. Knocked galvo while tracking: `aiming_error` alarm 500–600 ms after, SAFE latched in the same slot.
 - **Tests:** 213 run, OK with 1 expected failure (≈ 50 s).
 - **Open:** F-VLT-42 search limit in the real profile is 20 s (world tests use 2 s); D-50 counter deviation to the sponsor; ChainStats and SessionRecorder (block 6); the laser team's GalvoNode must block the first epoch per session as the stand-in does.
+
+### Remaining blocks, 6 — ChainStats and SessionRecorder
+
+- **Traces to:** F-VLT-32, F-VLT-39, NF-VLT-18, NF-VLT-22, F-VLT-42 (D-57).
+- **Red → green:** `tests/control/test_chain_and_recording.py` (7): stages add up, same frame counted once, never-applied targets, + 5 ms in one stage shows only there, windows / runs / deadline, world chain, record → replay identical, writer process with size limit; `test_effect_supervisor.py::test_scan_spot_counts_with_a_ball_elsewhere` → `control/chain_stats.py`, `control/session_recorder.py`, `sim/replay.replay_recording`, ControlNode wiring, `build_world(recorder=)`, EffectSupervisor fix (D-53 … D-58).
+- **Numbers (world, σ 0.5 px):** visible chain end to end 20.7 ms (sim latencies are fixed); sum of stage means = end-to-end mean; `to_galvo` ≈ 5 ms (placement lead). Recorded 9 s session (scan, check, tracking, kill switch): 900 slots replayed, 0 mismatches.
+- **Tests:** 221 run, OK with 1 expected failure (≈ 60 s).
+- **Open:** dashboard view and per-run file of the chain statistics on the laptop (S7 part 2); NF-VLT-18 acceptance on hardware (S8); per-datagram receive stamps (SO_TIMESTAMP) would split `to_control`.
 
 ## 14. Synthesis Gap Analysis
 

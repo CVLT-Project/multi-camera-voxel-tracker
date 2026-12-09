@@ -171,6 +171,22 @@ class EffectSupervisorTest(unittest.TestCase):
         self.clock.advance(150 * MS)
         self.assertFalse(eff2.evaluate({}, None, Mode.CALIBRATING_GALVO).watchdog_expired)
 
+    def test_scan_spot_counts_with_a_ball_elsewhere(self) -> None:
+        """D-57: a hanging ball does not void scan measurements; only a spot on or near it does."""
+        t = self.clock.now()
+        self.eff.laser_state(self.status(True, t))
+        self.clock.advance(400 * MS)
+        floor = self.obs(t + 390 * MS, ball=BALL, spot=(100.0, 300.0, 0.0), cids=(0, 1))
+        self.eff.evaluate(floor, self.fix(t + 390 * MS), Mode.CALIBRATING_GALVO)
+        self.clock.advance(150 * MS)
+        self.assertFalse(self.eff.evaluate({}, None, Mode.CALIBRATING_GALVO).watchdog_expired)
+        near = (BALL[0], BALL[1], BALL[2] - self.r - 5.0)                     # just below the ball
+        self.clock.advance(300 * MS)
+        self.eff.evaluate(self.obs(self.clock.now() - 10 * MS, ball=None, spot=near, cids=(0, 1)),
+                          self.fix(self.clock.now()), Mode.CALIBRATING_GALVO)
+        self.clock.advance(100 * MS)                                           # 560 ms after the floor spot
+        self.assertTrue(self.eff.evaluate({}, None, Mode.CALIBRATING_GALVO).watchdog_expired)
+
     def test_watchdog_held_while_searching(self) -> None:
         """F-VLT-42 search exception (v8): no expiry while searching; 500 ms from the first spot found."""
         self.eff.laser_state(self.status(True, T0))

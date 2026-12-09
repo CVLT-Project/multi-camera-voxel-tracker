@@ -123,6 +123,10 @@ class EffectSupervisor:
                 return (float(p[0]), float(p[1]), float(p[2])), len(off_o), max(t_used)
         return None, 0, None
 
+    def _near_ball(self, spot: Vec3, ball: Fix | None) -> bool:
+        """Scan/check: a spot on or next to the ball does not count (radius + 10 mm, as GalvoCalibration)."""
+        return ball is not None and math.dist(spot, ball.position) <= self._radius + 10.0
+
     def _hit(self, usable: dict[int, Observation], t_update: Ns) -> bool:
         return any(abs(o.t_exposure_ns - t_update) <= FRAME_PERIOD_NS and _inside_disc(o) for o in usable.values())
 
@@ -152,7 +156,7 @@ class EffectSupervisor:
         self._searching = searching
         if self.laser_on and not self._expired and not searching:
             valid = (err is not None) if mode in ARMED_MODES else (
-                mode in SCAN_MODES and spot is not None and n_spot >= 2 and ball is None)
+                mode in SCAN_MODES and spot is not None and n_spot >= 2 and not self._near_ball(spot, ball))
             if valid and t_spot is not None:
                 m = self._to_mono(t_spot)
                 if self._origin_mono is None or m > self._origin_mono:

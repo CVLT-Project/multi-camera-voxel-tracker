@@ -120,3 +120,116 @@ class Replay:
         ls.run(until)
         w.close()
         return ReplayReport(slots, dict(w.control.rejected), len(w.galvo.applied))
+
+
+# ---- session recordings (F-VLT-32, SessionRecorder; D-56) ---------------------------------------
+class RecordingResult(NamedTuple):
+    slots: int
+    mismatches: list[tuple[int, str, Any, Any]]     # (slot, what, recorded, replayed)
+    complete: bool                                  # no limit and no dropped records
+
+
+class _RecordedClock:
+    """Shared and monotonic time frozen at each recorded slot start."""
+
+    def __init__(self) -> None:
+        self._now, self._mono, self._sync = 0, 0, None
+
+    def set(self, now: int, mono: int, sync: Any) -> None:
+        self._now, self._mono, self._sync = now, mono, sync
+
+    def now(self) -> int:
+        return self._now
+
+    def mono(self) -> int:
+        return self._mono
+
+    def sync(self) -> Any:
+        return self._sync
+
+
+class _RecordedLink:
+    def __init__(self) -> None:
+        self.result: Any = None
+
+    def drain(self, expected: type, now: int) -> Any:
+        return self.result
+
+    def send(self, peer: str, msg: Any) -> bool:
+        return True
+
+
+def _target_record(t: Any) -> tuple:
+    return (t.seq, t.purpose.value, t.laser_on, t.arm_epoch, t.t_place_ns, t.t_valid_until_ns,
+            tuple(round(v, 9) for v in t.mirror), tuple(round(v, 6) for v in t.mirror_rate))
+
+
+def replay_recording(config: Config, setup: Any, path: Any) -> RecordingResult:
+    """Feed a SessionRecorder recording through a fresh ControlNode and compare every decision,
+    target and alarm with the recorded ones (F-VLT-32, NF-VLT-22)."""
+    from collections import Counter
+
+    from common.clock_status import SyncState
+    from common.galvo_model import GalvoModel
+    from common.messages import CameraCalibration, GalvoStatus, MessageCodec, Observation, Target
+    from common.udp_link import DrainResult, sender_of
+    from control.control_node import ControlLinks, ControlNode, decision_record
+    from control.session_recorder import payload_json, read_records
+    from sim.s1_world import NullMonitor
+
+    codec = MessageCodec()
+    records = read_records(path)
+    kinds = {k for k, *_ in records}
+    complete = "limit" not in kinds and "dropped" not in kinds
+    header = next(payload_json(p) for k, _, _, p in records if k == "session")
+    model = next(payload_json(p) for k, _, _, p in records if k == "galvo_model")
+    clock = _RecordedClock()
+    links = ControlLinks(_RecordedLink(), _RecordedLink(), _RecordedLink())
+    node = ControlNode(config, setup, clock, links, None, NullMonitor(), header["session_id"],
+                       galvo_model=None if model is None else GalvoModel.from_dict(model))
+    types = {"observation": (Observation, 0), "calibration": (CameraCalibration, 1), "galvo_status": (GalvoStatus, 2)}
+    mismatches: list[tuple[int, str, Any, Any]] = []
+    slot: dict | None = None
+    latest: list[dict] = [{}, {}, {}]
+    n = 0
+
+    def run_slot() -> None:
+        nonlocal n
+        assert slot is not None
+        clock.set(slot["t_start"], slot["mono"], SyncState(slot["synced"], slot["offset_ns"], slot["status_age_ns"]))
+        for i, link in enumerate(links):
+            link.result = DrainResult(latest[i], Counter(slot["rejected"][i]), list(slot["new_sessions"][i]))
+        node.step(slot["slot"], slot["t_slot"])
+        n += 1
+
+    expect: dict[str, Any] = {}
+
+    def compare() -> None:
+        last = node.last
+        got = {"decision": decision_record(last.decision), "target": _target_record(last.target),
+               "alarm": last.effect.alarm}
+        for what, rec in expect.items():
+            if rec != got[what]:
+                mismatches.append((slot["slot"], what, rec, got[what]))
+
+    for kind, t, mono, payload in records:
+        if kind == "slot":
+            if slot is not None:
+                run_slot()
+                compare()
+            slot = {**payload_json(payload), "t_slot": t}
+            latest, expect = [{}, {}, {}], {}
+        elif kind in types and slot is not None:
+            cls, i = types[kind]
+            msg = codec.decode(payload, cls)
+            latest[i][sender_of(msg)] = msg
+        elif kind == "target" and slot is not None:
+            expect["target"] = _target_record(codec.decode(payload, Target))
+        elif kind == "decision" and slot is not None:
+            expect["decision"] = payload_json(payload)
+        elif kind == "effect" and slot is not None:
+            expect["alarm"] = payload_json(payload)["alarm"]
+    if slot is not None and expect:
+        run_slot()
+        compare()
+    return RecordingResult(n, mismatches, complete)
