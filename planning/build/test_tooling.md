@@ -4,8 +4,8 @@ owner: build-synthesis
 status: in_progress
 revision: 11
 created: 2026-11-02T15:28
-updated: 2026-12-10T05:30
-input: VLT/20-concept.md@35, M4 camera-team report request (chat, 2026-12-01), VLT/20-concept.v2.md@1, VLT/20-concept.v3.md@1, camera port onto src/common (2026-12-05), S7 part 1 monitor (2026-12-08), S1 control core (2026-12-09), S7 part 2 (2026-12-10)
+updated: 2026-12-09T20:49
+input: VLT/20-concept.md@35, M4 camera-team report request (chat, 2026-12-01), VLT/20-concept.v2.md@1, VLT/20-concept.v3.md@1, camera port onto src/common (2026-12-05), S7 part 1 monitor (2026-12-08), S1 control core (2026-12-09), S7 part 2 (2026-12-09)
 ---
 
 # Test & Debug Tooling Register
