@@ -237,11 +237,13 @@ class ModeMachineTest(unittest.TestCase):
         self.arm()
         d = self.step(effect=_Eff(alarm="aiming_error"))
         self.assertEqual((d.mode, d.latched, d.reason), (Mode.SAFE, True, "latched"))
+        self.assertEqual(self.mm.latch, {"cause": "aiming_error", "t_ns": str(T0 + self.t)})  # §11.1 status
         for _ in range(50):
             self.assertIs(self.step(g=galvo()).mode, Mode.SAFE)                  # faults gone, still latched
         self.step(g=galvo(kill=True))
         d = self.step(g=galvo())
         self.assertFalse(d.latched)
+        self.assertIsNone(self.mm.latch)
         self.assertIs(d.mode, Mode.READY)
         self.assertIn("latch_cleared", self.names())
 

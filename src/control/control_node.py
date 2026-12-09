@@ -374,7 +374,7 @@ class ControlNode:
             "mode": decision.mode.value, "degraded": decision.degraded, "configuration": self._configuration,
             "recording": self._recording, "armed": decision.mode is Mode.TRACKING, "arm_epoch": decision.epoch,
             "laser_request": target.laser_on, "not_armed_reason": decision.reason,
-            "latch": "latched" if decision.latched else None, "camera_status": cams,
+            "latch": self.modes.latch, "camera_status": cams,
             "scan_attempts_failed": self.modes.scan_failures,
             "aiming_error_mm": None if self.last is None or self.last.effect is None
             or self.last.effect.aiming_error_mm is None else round(self.last.effect.aiming_error_mm, 2),

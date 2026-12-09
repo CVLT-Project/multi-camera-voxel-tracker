@@ -9,9 +9,12 @@ see (§11.2 T1; the wait for the next frame and the mirror settling are not visi
     camera_action    t_sent − t_readout              detection, encode, send           budget 4 ms
     to_control       t_received − t_sent             transmission + wait for the step  budget 12 ms
     control_action   target t_created − t_received   gate … Target                     budget 1 ms
-    to_galvo         t_applied − target t_created    transmission + wait for t_place   budget 4 ms
+    to_galvo         t_applied − target t_created    transmission + wait for t_place   budget 5 ms
     end_to_end       t_applied − t_exposure
 
+The wait for t_place (fusion step + placement lead) absorbs whatever the control action leaves of
+its 1 ms, so `to_galvo` is budgeted with the whole placement lead, 5 ms (§11.2 T1 stages 5–7;
+revised in S7 part 2, finding S7-3 — it was 4 ms and every update exceeded it).
 `t_received` is the drain time at the start of the fusion step (the links keep no per-datagram
 receive stamp), so transmission and the wait for the step form one stage. The chain stages use the
 camera with the oldest exposure among those used (the one that sets t_source), so they add up to
@@ -32,7 +35,7 @@ from common.types import Ns
 
 STAGES = ("camera_input", "camera_action", "to_control", "control_action", "to_galvo")
 BUDGET_MS = {"camera_input": 6.0, "camera_action": 4.0, "to_control": 12.0, "control_action": 1.0,
-             "to_galvo": 4.0, "end_to_end": 45.0}
+             "to_galvo": 5.0, "end_to_end": 45.0}
 DEADLINE_MS = 45.0
 PENDING_MAX_NS = 200_000_000
 WINDOW_NS = 1_000_000_000
@@ -100,8 +103,9 @@ class ChainStats:
                 "to_control": (t_rx - o.t_sent_ns) / ms,
                 "control_action": (t_target - t_rx) / ms}
 
-    def applied(self, status: GalvoStatus) -> None:
-        """A GalvoStatus naming an applied target completes its entry."""
+    def applied(self, status: GalvoStatus) -> dict[str, float] | None:
+        """A GalvoStatus naming an applied target completes its entry; returns the entry's stages (ms),
+        used by the monitor's per-update checks (S7 part 2, D-68)."""
         seq = status.applied_target_seq
         t = status.t_applied_ns
         for s in [s for s, (tc, _) in self._pending.items() if t - tc > PENDING_MAX_NS]:
@@ -109,7 +113,7 @@ class ChainStats:
             self.not_applied["run"] += 1
             self.not_applied["session"] += 1
         if seq is None or seq not in self._pending:
-            return
+            return None
         t_created, rec = self._pending.pop(seq)
         # older pending targets were superseded before they were applied
         for s in [s for s in self._pending if s < seq]:
@@ -129,6 +133,7 @@ class ChainStats:
         self._recent.append(entry)
         while self._recent and t - self._recent[0][0] > WINDOW_NS:
             self._recent.popleft()
+        return rec
 
     def start_run(self) -> None:
         self._run = []

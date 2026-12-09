@@ -89,6 +89,8 @@ class ModeMachine:
         self.mode = Mode.START
         self.epoch = 0
         self.latched = False
+        self.latch: dict[str, str] | None = None  # §11.1 status `latch`: cause and shared-clock time
+        self._t: Ns = 0
         self.scan_failures = 0                    # consecutive failed scans (F-VLT-13)
         self.request: str | None = None           # start_scan / start_check / abort, for this step
         self.safe_reason: str | None = None
@@ -165,11 +167,12 @@ class ModeMachine:
         self._event("safety_fault", reason, alarm=alarm)
         if not self.latched and (alarm or len(self._faults) >= self._latch_count):
             self.latched, self._kill_seen_latched = True, False
+            self.latch = {"cause": reason, "t_ns": str(self._t)}
             self._event("latched", reason, faults_in_window=len(self._faults))
 
     # -- step ---------------------------------------------------------------------------------
     def step(self, f: Facts) -> Decision:
-        self.events, self.request = [], None
+        self.events, self.request, self._t = [], None, f.t
         present = sum(s in (CamStatus.PRESENT_NO_BALL, CamStatus.PRESENT_BALL) for s in f.cams.values())
         seeing = sum(s is CamStatus.PRESENT_BALL for s in f.cams.values())
         kill = f.kill_pressed or (f.galvo is not None and f.galvo.kill_switch_pressed)
@@ -185,7 +188,7 @@ class ModeMachine:
             if kill:
                 self._kill_seen_latched = True
             elif self._kill_seen_latched:
-                self.latched = False
+                self.latched, self.latch = False, None
                 self._event("latch_cleared", "kill_switch_cycled")
 
         if self._t_first is None:

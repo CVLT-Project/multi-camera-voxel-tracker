@@ -7,6 +7,14 @@ own input as "monitor data incomplete" (D-19), runs PlausibilityChecker on the r
 values outside their limits (D-21), and writes a session file without images (D-24). The
 dashboard gets the whole view as a server-sent event every 250 ms (D-22). Arrival times are the
 laptop's monotonic clock (D-18). Nothing is ever sent to the nodes.
+
+S7 part 2: the control and galvo values with their limits (D-59); the last run results and events
+of all nodes are kept, not only the newest (D-60). Each camera image gets the fused ball, aim point
+and spot of the matching control slot, projected on the laptop (F-VLT-38, D-63, D-64). Chain
+statistics are recomputed from the mirror stream and the slot records with the control node's own
+ChainStats; each run's and, at close, the session's go into the session file (F-VLT-39, D-66, D-67).
+The cross-node checks run on everything that arrives complete; incidents are also counted per check
+(D-68 … D-70).
 """
 
 from __future__ import annotations
@@ -25,14 +33,20 @@ from typing import Any
 from common.config import Config
 from common.messages import NODES, CameraCalibration, GalvoStatus, MessageCodec, MonitorMessage, Observation, \
     Rejected, Target
-from monitor.plausibility import MIN_FRAME_RATE, WCET_MS, PlausibilityChecker
+from monitor.chain import LaptopChain
+from monitor.overlay import FusedOverlay
+from monitor.plausibility import MIN_FRAME_RATE, WCET_MS, Incident, PlausibilityChecker
 
 _S = 1_000_000_000
 _INCOMPLETE_NS = _S                      # D-19: incomplete for 1 s after the last gap
 _UINT32 = 0xFFFFFFFF
 _EVENT_PERIOD_S = 0.25                   # D-22
 _INCIDENTS_MAX = 200
+_RUNS_MAX = 20                           # D-60
+_EVENTS_MAX = 50
+GALVO_STATUS_MAX_AGE_MS = 100.0          # F-VLT-25, D-50: two galvo status periods, then "status lost"
 _DASHBOARD = Path(__file__).resolve().parent / "dashboard" / "index.html"
+_PROFILE = Path(__file__).resolve().parent.parent / "config" / "camera_profile.json"
 
 
 def _node_of(msg: object) -> str:
@@ -55,11 +69,16 @@ def _seq_of(msg: object) -> int | None:
 
 class MonitorServer:
     def __init__(self, config: Config, bind_udp: tuple[str, int], bind_http: tuple[str, int],
-                 session_dir: Path = Path("monitor_sessions"), stale_after_s: float = 2.0) -> None:
+                 session_dir: Path = Path("monitor_sessions"), stale_after_s: float = 2.0,
+                 camera_profile: Path = _PROFILE) -> None:
         self._stale_ns = int(stale_after_s * _S)
+        image = json.loads(camera_profile.read_text())["image"]              # D-64: sensor size
+        self._overlay = FusedOverlay((image["width_px"], image["height_px"]), config.get("ball_radius_mm"))
         self._offset_limit_ms = config.get("clock_sync_limit_ms")
         self._pose_limit_px = config.get("pose_check_max_error_px")
         self._store_images = config.get("store_images")
+        self._aim_limit_mm = config.get("aiming_error_max_mm")
+        self._laser_timeout_ms = float(config.get("laser_timeout_ms"))
         self._codec = MessageCodec()
         self._checker = PlausibilityChecker(config, WCET_MS)
         self._lock = threading.Lock()
@@ -70,6 +89,10 @@ class MonitorServer:
         self._seqs: dict[tuple[str, str], tuple[str, int]] = {}      # (node, stream) → (session, last seq)
         self._incomplete_until: dict[str, int] = {}
         self._incidents: deque[dict[str, Any]] = deque(maxlen=_INCIDENTS_MAX)
+        self._runs: deque[dict[str, Any]] = deque(maxlen=_RUNS_MAX)
+        self._events: deque[dict[str, Any]] = deque(maxlen=_EVENTS_MAX)
+        self._chain = LaptopChain()
+        self._incident_counts: Counter[str] = Counter()
         self._rejected: Counter[str] = Counter()
 
         session_dir.mkdir(parents=True, exist_ok=True)
@@ -113,9 +136,20 @@ class MonitorServer:
                 state["session_id"] = msg.session_id
                 state["first_clock"] = None
             self._track_seq(node, msg, t_arrival)
+            if node == "control" and msg.session_id != self._chain.session_id and self._chain.session_id is not None:
+                self._checker.reset_session()
+            entry = self._feed_chain(node, msg)
 
             if isinstance(msg, MonitorMessage):
                 state["latest"][msg.kind] = msg.payload
+                if msg.kind == "slot":
+                    self._overlay.add_slot(msg.payload, t_arrival)
+                elif msg.kind == "run_result":
+                    self._runs.appendleft({**msg.payload, "node": node, "session_id": msg.session_id})
+                elif msg.kind == "event":
+                    p = msg.payload
+                    self._events.appendleft({"node": node, "t_ns": str(msg.t_ns), "name": p.get("name"),
+                                             "reason": p.get("reason"), "details": p.get("details")})
                 if msg.kind == "health" and state["first_clock"] is None:
                     clock = msg.payload.get("clock", {})
                     state["first_clock"] = (clock.get("steps"), clock.get("stopped"))
@@ -127,11 +161,55 @@ class MonitorServer:
                 state["mirror"][msg.type] = raw
             self._write({"t_arrival_ns": t_arrival, "datagram": raw})
 
+            incidents, stages = [], {}
             if t_arrival >= self._incomplete_until.get(node, 0):
-                for inc in self._checker.feed(node, msg, t_arrival):
-                    entry = {**inc._asdict(), "seqs": list(inc.seqs), "t_arrival_ns": t_arrival}
-                    self._incidents.appendleft(entry)
-                    self._write({"t_arrival_ns": t_arrival, "incident": entry})
+                incidents += self._checker.feed(node, msg, t_arrival)
+                if entry is not None:
+                    chained = self._checker.chain_entry(entry, msg.t_applied_ns, msg.applied_target_seq)
+                    stages = {id(i): {k: round(v, 3) for k, v in entry.items()} for i in chained}
+                    incidents += chained
+                if node == "control" and isinstance(msg, MonitorMessage) and msg.kind == "status":
+                    incidents += self._camera_status(msg, t_arrival)
+            incomplete = {n for n, until in self._incomplete_until.items() if t_arrival < until}
+            incidents += self._checker.tick(t_arrival, incomplete)
+            for inc in incidents:
+                rec = {**inc._asdict(), "seqs": list(inc.seqs), "t_arrival_ns": t_arrival,
+                       "stages": stages.get(id(inc))}                 # drill-down: the update's stage times (ms)
+                self._incidents.appendleft(rec)
+                self._incident_counts[inc.check] += 1
+                self._write({"t_arrival_ns": t_arrival, "incident": rec})
+
+    def _camera_status(self, msg: MonitorMessage, t_arrival: int) -> list[Incident]:
+        """D-68: the control node counts a camera usable that the laptop has not heard from for 2 s."""
+        out = []
+        for cid, st in (msg.payload.get("camera_status") or {}).items():
+            cam = self._nodes.get(f"camera{cid}")
+            if cam is None or (st.get("state") if isinstance(st, dict) else st) != "usable":
+                continue
+            if cam["last_ns"] is not None and t_arrival - cam["last_ns"] >= self._stale_ns:
+                out.append(Incident(msg.t_ns, "camera_status", None, None, "control", (), (t_arrival - cam["last_ns"]) / 1e6,
+                                    self._stale_ns / 1e6))
+        return out
+
+    def _feed_chain(self, node: str, msg: object) -> dict | None:
+        """D-66: the inputs of ChainStats, rebuilt from the mirror stream and the control node's records."""
+        c = self._chain
+        if node == "control":
+            c.control_session(msg.session_id)
+        if isinstance(msg, Observation):
+            c.observation(msg)
+        elif isinstance(msg, Target):
+            c.target(msg)
+        elif isinstance(msg, GalvoStatus):
+            return c.galvo_status(msg)
+        elif isinstance(msg, MonitorMessage) and node == "control":
+            if msg.kind == "slot":
+                c.slot(msg.payload)
+            elif msg.kind == "event" and msg.payload.get("name") == "run_start":
+                c.run_start()
+            elif msg.kind == "run_result":
+                self._write({"chain_run": c.run_end(msg.payload.get("run_id"))})
+        return None
 
     def _track_seq(self, node: str, msg: object, t_arrival: int) -> None:
         seq = _seq_of(msg)
@@ -181,16 +259,26 @@ class MonitorServer:
                     "mirror": dict(s["mirror"]),
                     "highlights": self._own_highlights(s),
                 }
+                if name.startswith("camera"):
+                    img = s["latest"].get("image")
+                    nodes[name]["fused"] = None if img is None else self._overlay.for_image(
+                        s["mirror"].get("CameraCalibration"), int(name[len("camera"):]), img, t_now)
             self._mismatch(nodes, "software_version")
             self._mismatch(nodes, "setup_revision")
             return {
                 "nodes": nodes,
                 "clock": self._worst_offset(nodes),
                 "incidents": list(self._incidents),
+                "incident_counts": dict(self._incident_counts),
+                "runs": list(self._runs),
+                "chain": self._chain.view(t_now),
+                "events": list(self._events),
                 "rejected": dict(self._rejected),
                 "limits": {"frame_rate_fps": MIN_FRAME_RATE, "clock_offset_ms": self._offset_limit_ms,
                            "pi_ms": 2 * self._offset_limit_ms, "reprojection_px": self._pose_limit_px,
-                           "camera_action_hwm_ms": WCET_MS["T1"]["camera_action"]},
+                           "camera_action_hwm_ms": WCET_MS["T1"]["camera_action"],
+                           "aiming_error_mm": self._aim_limit_mm, "galvo_age_ms": GALVO_STATUS_MAX_AGE_MS,
+                           "target_age_ms": self._laser_timeout_ms},
                 "session_file": self.session_file.name,
             }
 
@@ -224,6 +312,19 @@ class MonitorServer:
             synced, offset_ms = clock
             check("synced", synced, True, not synced)
             check("clock_offset_ms", abs(offset_ms), self._offset_limit_ms, abs(offset_ms) > self._offset_limit_ms)
+        aim = status.get("aiming_error_mm")                            # control (F-VLT-26)
+        if aim is not None:
+            check("aiming_error_mm", aim, self._aim_limit_mm, aim > self._aim_limit_mm)
+        galvo_age = (status.get("galvo") or {}).get("age_ms")           # control's view of the galvo (F-VLT-25)
+        if galvo_age is not None:
+            check("galvo_age_ms", galvo_age, GALVO_STATUS_MAX_AGE_MS, galvo_age > GALVO_STATUS_MAX_AGE_MS)
+        if status.get("target_age_ms") is not None:                     # galvo (F-VLT-10)
+            check("target_age_ms", status["target_age_ms"], self._laser_timeout_ms,
+                  status["target_age_ms"] > self._laser_timeout_ms)
+        if "underruns" in status:                                       # galvo (F-VLT-15)
+            check("underruns", status["underruns"], 0, status["underruns"] > 0)
+        overruns = sum(loop.get("overruns", 0) for loop in health.get("loops", {}).values())
+        check("overruns", overruns, 0, overruns > 0)                    # any periodic action (NF-VLT-33)
         hwm = health.get("loops", {}).get("camera_action", {}).get("wcet_hwm_ms")
         if hwm is not None:
             limit = WCET_MS["T1"]["camera_action"]
@@ -317,7 +418,9 @@ class MonitorServer:
         self._httpd.server_close()
         self._udp.close()
         with self._lock:
-            self._file.close()
+            if not self._file.closed:
+                self._write({"chain_session": self._chain.stats.snapshot("session")})   # D-67
+                self._file.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -326,13 +429,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, default=base / "config.toml")
     parser.add_argument("--http", default="127.0.0.1:8080", help="dashboard address (D-23: local browser only)")
     parser.add_argument("--session-dir", type=Path, default=Path("monitor_sessions"))
+    parser.add_argument("--profile", type=Path, default=base / "camera_profile.json", help="camera profile (sensor size)")
     args = parser.parse_args(argv)
     config = Config.load(args.config, "control")                    # D-26: shared keys only
     if config.get("monitor_host") is None:
         parser.error("the configuration has no monitor_host")
     _, udp_port = config.get("monitor_host")
     http_host, _, http_port = args.http.rpartition(":")
-    server = MonitorServer(config, ("0.0.0.0", udp_port), (http_host, int(http_port)), session_dir=args.session_dir)
+    server = MonitorServer(config, ("0.0.0.0", udp_port), (http_host, int(http_port)), session_dir=args.session_dir,
+                           camera_profile=args.profile)
     print(f"monitor: UDP {udp_port}, dashboard http://{args.http}/, session file {server.session_file}")
     try:
         server.serve_forever()

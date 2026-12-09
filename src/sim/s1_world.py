@@ -165,7 +165,8 @@ def build_world(config: Config, setup: Any, transport: str = "memory", scenario:
     """`cameras`: camera IDs to simulate; `camera_factory`: builds each camera participant (default:
     the camera team's CameraNodeSim, one camera). `start_before_ns`: the clock starts this long
     before the scenario's t0 (hold, warm-up). `monitor`: a MonitorLink-like object, True for a real
-    MonitorLink from the config, None for none.
+    MonitorLink from the config, None for none; with a real MonitorLink the galvo stand-in gets one too
+    (its own session, S7 part 2), otherwise set `world.galvo.monitor` yourself.
     v8 (block 4): a LaserRig puts the spot of the physical galvo (`galvo_truth`, default the nominal
     installation) into every camera that takes one (`spot_source`); the control node starts with
     `galvo_model` ("nominal" = the true one as if a scan had run, None = no calibration: it scans)."""
@@ -204,7 +205,8 @@ def build_world(config: Config, setup: Any, transport: str = "memory", scenario:
     else:
         raise ValueError(f"transport must be 'memory' or 'udp': {transport}")
 
-    if monitor is True:
+    real_monitor = monitor is True
+    if real_monitor:
         from common.monitor_link import MonitorLink
         monitor = MonitorLink(config, "control", clock, session_id)
         closers.append(monitor)
@@ -215,6 +217,9 @@ def build_world(config: Config, setup: Any, transport: str = "memory", scenario:
 
     cams = [camera_factory(scenario, cid, cam_link(), clock, setup.revision) for cid in cameras]
     galvo = GalvoNodeSim(config, galvo_link, clock, setup.revision)
+    if real_monitor:                                                # the galvo stand-in gets its own link
+        galvo.monitor = MonitorLink(config, "galvo", clock, galvo.session_id)
+        closers.append(galvo.monitor)
     from common.galvo_model import GalvoModel
     from common.node_health import NodeHealth
     from sim.laser_rig import LaserRig

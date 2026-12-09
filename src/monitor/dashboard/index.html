@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>VLT Monitor</title>
-<!-- S7 part 1 dashboard (D-22): one page, no external files; data from /events (MonitorServer.view). -->
+<!-- S7 dashboard (D-22; part 2: D-59, D-60): one page, no external files; data from /events (MonitorServer.view). -->
 <style>
   :root {
     --bg: #0f1216; --panel: #171b21; --panel2: #1e232b; --line: #2a313b;
@@ -51,7 +51,7 @@
   .box h3 { margin: 0; padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--dim);
     text-transform: uppercase; letter-spacing: .06em; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
   .greyed { opacity: .45; }
-  .greyed h3::after { content: "no control node — part 2"; text-transform: none; letter-spacing: 0; color: var(--faint); }
+  .greyed h3::after { content: "no data from this node"; text-transform: none; letter-spacing: 0; color: var(--faint); }
 
   /* live */
   #live-grid { display: grid; grid-template-columns: repeat(3, 482px) 1fr; gap: 16px; align-items: start; }
@@ -74,6 +74,7 @@
   .evlist { margin: 0; padding: 6px 0; list-style: none; font-family: var(--mono); font-size: 12px; }
   .evlist li { padding: 3px 12px; display: grid; grid-template-columns: 120px 80px 150px 1fr; gap: 10px; }
   .evlist li.inc { color: var(--warn); }
+  .runlist li { grid-template-columns: 40px 70px 70px 1fr; }
   .evlist li:hover { background: var(--panel2); }
 
   /* health */
@@ -97,6 +98,10 @@
   .nodestate { padding: 10px 12px; border-bottom: 1px solid var(--line); }
   .nodestate b { display: inline-block; width: 80px; }
 
+  #chain-grid { display: grid; grid-template-columns: 1fr 600px; gap: 16px; align-items: start; }
+  #chainwin button { background: var(--panel2); color: var(--dim); border: 1px solid var(--line); border-radius: 4px;
+    font: inherit; padding: 3px 10px; cursor: pointer; }
+  #chainwin button.active { color: var(--text); border-color: var(--info); }
   .placeholder { height: 520px; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 15px; }
 
   #vp { position: fixed; right: 10px; bottom: 8px; font: 11px var(--mono); color: var(--faint); }
@@ -129,6 +134,9 @@
   <button data-tab="health">Health</button>
   <button data-tab="incidents">Incidents &amp; events<span class="cnt" id="inccnt">0</span></button>
   <button data-tab="chain">Chain statistics</button>
+  <span class="dim" style="margin-left:auto;padding-bottom:8px;font-size:12px">
+    <span style="color:#3fb950">◯</span> ball · <span style="color:#58a6ff">+</span> spot (camera) ·
+    <span style="color:#f0883e">◌</span> fused ball · <span style="color:#e3c32f">◇</span> aim point · <span style="color:#db61a2">×</span> measured spot (control)</span>
 </nav>
 
 <main>
@@ -142,15 +150,20 @@
             <span class="dim">hit rate, current run</span><span class="v num" id="hitrun">— %</span>
             <span class="dim">hit rate, last run</span><span class="v num" id="hitlast">— %</span>
             <span class="dim">cameras usable</span><span class="v num" id="usable">— / 3</span>
+            <span class="dim">configuration</span><span class="v" id="config">—</span>
           </div></div>
         <div class="box" id="galvobox"><h3>Galvo / laser</h3>
           <div class="rows">
             <span class="dim">laser</span><span class="v" id="laser">—</span>
             <span class="dim">off reason</span><span class="v" id="offreason">—</span>
+            <span class="dim">status age at control</span><span class="v num" id="gage">— ms</span>
             <span class="dim">target age</span><span class="v num" id="tage">— ms</span>
-            <span class="dim">mirrors</span><span class="v num" id="mirrors">— °</span>
+            <span class="dim">mirror command</span><span class="v num" id="mirrors">—</span>
+            <span class="dim">blocked epoch</span><span class="v num" id="blocked">—</span>
             <span class="dim">underruns</span><span class="v num" id="underruns">—</span>
           </div></div>
+        <div class="box" id="runbox"><h3>Runs <span class="dim" style="text-transform:none;letter-spacing:0">newest first</span></h3>
+          <ul class="evlist runlist" id="runs"></ul></div>
       </div>
     </div>
     <div class="box" id="ticker"><h3>Latest incidents and events <span class="dim" style="text-transform:none;letter-spacing:0">all nodes, newest first</span></h3>
@@ -184,7 +197,7 @@
         <div class="filters">
           <label class="dim">node <select id="fnode"><option value="">all</option></select></label>
           <label class="dim">check <select id="fcheck"><option value="">all</option></select></label>
-          <span class="dim" style="margin-left:auto">drill-down to stage times: part 2</span>
+          <span class="dim" style="margin-left:auto" id="inccounts"></span>
         </div>
         <ul class="evlist inclist" id="inclist"></ul></div>
       <div class="box"><h3>Node state and events since node start</h3>
@@ -193,8 +206,29 @@
   </section>
 
   <section class="tab" id="tab-chain">
-    <div class="box greyed"><h3>Chain statistics</h3>
-      <div class="placeholder">per-stage and end-to-end delays · windows 1 s / run / session · histogram with the 45 ms limit</div></div>
+    <div id="chain-grid">
+      <div class="box" id="chainbox"><h3>Chain statistics <span class="dim" style="text-transform:none;letter-spacing:0">recomputed on the laptop from the mirror stream (D-66) · ms</span></h3>
+        <div class="filters" id="chainwin">
+          <button data-w="1s" class="active">last 1 s</button><button data-w="run">current run</button>
+          <button data-w="session">session</button><button data-w="last_run">last finished run</button>
+          <span class="dim" style="margin-left:auto" id="chaincount"></span></div>
+        <table id="chaintbl"><thead><tr><th>stage</th><th>count</th><th>min</th><th>mean</th><th>p50</th><th>p95</th>
+          <th>p99</th><th>max</th><th>budget</th><th>share</th></tr></thead><tbody></tbody></table>
+        <div class="legend" style="padding:0 12px 10px">Visible stages only: the wait for the next frame and the mirror settling
+          are not in the timestamps (NF-VLT-29); <span class="num">to_control</span> = transmission + wait for the fusion step.
+          Red: max above the stage budget, or end-to-end p99 above 45 ms (NF-VLT-18).</div></div>
+      <div class="side">
+        <div class="box"><h3>End to end <span class="dim" style="text-transform:none;letter-spacing:0">1 ms bins</span></h3>
+          <svg id="hist" width="560" height="190" style="display:block;margin:8px 12px"></svg>
+          <div class="rows">
+            <span class="dim">deadline misses (&gt; 45 ms)</span><span class="v num" id="misses">—</span>
+            <span class="dim">targets never applied</span><span class="v num" id="notapplied">—</span>
+          </div></div>
+        <div class="box"><h3>Per camera</h3>
+          <table id="camtbl"><thead><tr><th>camera / stage</th><th>count</th><th>mean</th><th>p99</th><th>max</th><th>budget</th></tr></thead>
+            <tbody></tbody></table></div>
+      </div>
+    </div>
   </section>
 </main>
 <div id="vp"></div>
@@ -204,7 +238,10 @@
 const $ = s => document.querySelector(s);
 const NODES = ["camera0", "camera1", "camera2", "control", "galvo"];
 const AMBER = new Set(["software_version", "setup_revision", "clock_steps", "clock_stopped"]);
-const UNIT = { camera_input: "ms", camera_action: "ms", clock_offset: "ms", time_backwards: "ms", frame_rate: "fps", timestamp_order: "" };
+const UNIT = { camera_input: "ms", camera_action: "ms", clock_offset: "ms", time_backwards: "ms", frame_rate: "fps", timestamp_order: "",
+  to_control: "ms", control_action: "ms", to_galvo: "ms", deadline: "ms", time_order: "ms", applied_after_expiry: "ms",
+  target_rate: "/s", galvo_status_rate: "/s", ball_speed: "mm/s", ball_accel: "mm/s²", fusion_residual: "px",
+  ball_outside_cube: "mm", missed_alarm: "ms", camera_status: "ms" };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const f = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v))) ? "—" : Number(v).toFixed(d);
 const tod = ns => { try { return new Date(Number(BigInt(ns) / 1000000n)).toISOString().slice(11, 23); } catch { return "—"; } };
@@ -223,22 +260,35 @@ for (const id of [0, 1, 2]) {
   $("#cams").appendChild(el);
   ctx[n] = el.querySelector("canvas").getContext("2d");
 }
-function drawImage(n, payload) {
+function drawImage(n, payload, fused) {
+  // camera's own detection: green circle (ball), blue cross (spot). Control node's state (F-VLT-38, D-63):
+  // orange dashed circle (fused ball), yellow diamond (aim point), magenta x (measured spot).
   const c = ctx[n];
   const paint = img => {
     c.drawImage(img, 0, 0, 480, 360);
     const sx = 480 / payload.width, sy = 360 / payload.height, o = payload.overlay || {};
+    c.setLineDash([]);
     if (o.ball) { c.strokeStyle = "#3fb950"; c.lineWidth = 2; c.beginPath();
       c.arc(o.ball.u * sx, o.ball.v * sy, o.ball.radius_px * sx + 3, 0, 2 * Math.PI); c.stroke(); }
     if (o.spot) { const x = o.spot.u * sx, y = o.spot.v * sy; c.strokeStyle = "#58a6ff"; c.lineWidth = 2; c.beginPath();
       c.moveTo(x - 7, y); c.lineTo(x + 7, y); c.moveTo(x, y - 7); c.lineTo(x, y + 7); c.stroke(); }
+    if (!fused) return;
+    if (fused.ball) { const b = fused.ball; c.strokeStyle = "#f0883e"; c.lineWidth = 2; c.setLineDash([5, 4]); c.beginPath();
+      c.arc(b.u * sx, b.v * sy, b.radius_px * sx + 7, 0, 2 * Math.PI); c.stroke(); c.setLineDash([]); }
+    if (fused.aim) { const x = fused.aim.u * sx, y = fused.aim.v * sy; c.strokeStyle = "#e3c32f"; c.lineWidth = 2; c.beginPath();
+      c.moveTo(x, y - 6); c.lineTo(x + 6, y); c.lineTo(x, y + 6); c.lineTo(x - 6, y); c.closePath(); c.stroke(); }
+    if (fused.spot) { const x = fused.spot.u * sx, y = fused.spot.v * sy; c.strokeStyle = "#db61a2"; c.lineWidth = 2; c.beginPath();
+      c.moveTo(x - 5, y - 5); c.lineTo(x + 5, y + 5); c.moveTo(x + 5, y - 5); c.lineTo(x - 5, y + 5); c.stroke(); }
   };
-  const prev = images[n];
-  if (prev && prev.seq === payload.frame_seq) return;
+  const prev = images[n], key = fused ? fused.slot_seq : null;
+  if (prev && prev.seq === payload.frame_seq) {          // same image: repaint only when its slot changed
+    if (prev.key !== key && prev.img.complete) { prev.key = key; paint(prev.img); }
+    return;
+  }
   const img = new Image();
   img.onload = () => paint(img);
   img.src = "data:image/jpeg;base64," + payload.jpeg_b64;
-  images[n] = { seq: payload.frame_seq };
+  images[n] = { seq: payload.frame_seq, img, key };
 }
 
 /* ---------- helpers ---------- */
@@ -297,7 +347,7 @@ function render() {
     $("#stale-" + n).textContent = v.seen ? f(v.age_s, 1) + " s without data" : "";
     $("#cover2-" + n).textContent = v.seen ? "last image, not current" : "no data from this camera yet";
     $("#age-" + n).textContent = v.stale ? "stale" : v.incomplete ? "data incomplete" : "";
-    if (v.latest.image && !v.stale) drawImage(n, v.latest.image);
+    if (v.latest.image && !v.stale) drawImage(n, v.latest.image, v.fused);
     const yes = b => b === undefined ? '<span class="dim">—</span>' : b ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>';
     const off = s.clock_offset_ns !== undefined ? Number(s.clock_offset_ns) / 1e6 : null;
     $("#facts-" + n).innerHTML = !v.seen ? "" : `
@@ -305,28 +355,40 @@ function render() {
       <span class="k">pose check</span><span>${yes(s.pose_ok)} ${val(v, "reprojection_px", f(s.reprojection_px), "/ " + f(L.reprojection_px, 1) + " px")}</span>
       <span class="k">frame rate</span><span>${val(v, "frame_rate_fps", f(s.frame_rate_fps, 1), "/ ≥ " + L.frame_rate_fps + " fps")}</span>
       <span class="k">ball · spot</span><span>${s.ball_seen ? '<span class="ok">●</span> seen' : '<span class="dim">○ not seen</span>'} · ${s.spot_seen ? '<span class="ok">+</span> seen' : '<span class="dim">+ not seen</span>'}</span>
-      <span class="k">clock</span><span>${val(v, "synced", s.synced === false ? "not synced" : "synced")} · ${val(v, "clock_offset_ms", f(off), "/ ±" + f(L.clock_offset_ms) + " ms")}</span>`;
+      <span class="k">clock</span><span>${val(v, "synced", s.synced === false ? "not synced" : "synced")} · ${val(v, "clock_offset_ms", f(off), "/ ±" + f(L.clock_offset_ms) + " ms")}</span>
+      <span class="k">drawn vs detected</span><span class="num">${v.fused && v.fused.offset_px != null ? f(v.fused.offset_px, 1) + " px" : "—"}
+        <span class="dim">${v.fused ? (v.fused.match === "frame" ? "this frame fused" : "nearest slot " + f(v.fused.dt_ms, 1) + " ms") : "no control state"}</span></span>`;
   }
 
   // side panels (control and galvo data: part 2)
   $("#trackbox").classList.toggle("greyed", !ctl.seen);
   $("#galvobox").classList.toggle("greyed", !glv.seen);
-  $("#aim").textContent = f(cs.aiming_error_mm, 1) + " mm";
+  $("#runbox").classList.toggle("greyed", !ctl.seen);
+  $("#aim").innerHTML = val(ctl, "aiming_error_mm", f(cs.aiming_error_mm, 1) + " mm", "/ " + f(L.aiming_error_mm, 0));
+  $("#config").textContent = cs.configuration ? cs.configuration + (cs.degraded ? " · degraded" : "") + (cs.recording ? " · recording" : "") : "—";
   $("#hitrun").textContent = cs.hit_rate_run == null ? "— %" : f(cs.hit_rate_run * 100, 0) + " %";
   $("#hitlast").textContent = cs.hit_rate_last_run == null ? "— %" : f(cs.hit_rate_last_run * 100, 0) + " %";
   const cams = cs.camera_status ? Object.values(cs.camera_status).filter(c => (c.state || c) === "usable").length : null;
   $("#usable").textContent = (cams ?? "—") + " / 3";
   $("#laser").innerHTML = gs.laser_on === undefined ? "—" : gs.laser_on ? '<span class="warn">on</span>' : "off";
   $("#offreason").textContent = gs.laser_off_reason ?? "—";
-  $("#tage").textContent = f(gs.target_age_ms, 1) + " ms";
-  $("#mirrors").textContent = gs.aim_deg ? gs.aim_deg.map(a => f(a, 2)).join(", ") + " °" : "— °";
-  $("#underruns").textContent = gs.underruns ?? "—";
+  $("#gage").innerHTML = val(ctl, "galvo_age_ms", f((cs.galvo || {}).age_ms, 0) + " ms", "/ " + f(L.galvo_age_ms, 0));
+  $("#tage").innerHTML = val(glv, "target_age_ms", f(gs.target_age_ms, 1) + " ms", "/ " + f(L.target_age_ms, 0));
+  $("#mirrors").textContent = gs.mirror ? gs.mirror.map(a => f(a, 3)).join(", ") : "—";
+  $("#blocked").textContent = gs.blocked_epoch ?? "—";
+  $("#underruns").innerHTML = gs.underruns === undefined ? "—" : val(glv, "underruns", gs.underruns, "");
+  $("#runs").innerHTML = view.runs.slice(0, 6).map(r =>
+    `<li><span>#${r.run_id}</span><span>${f(r.duration_s, 1)} s</span><span class="${r.outcome === "completed" ? "" : "bad"}">${f(r.hit_rate * 100, 0)} %</span><span class="dim">${esc(r.outcome)} · gap ${f(r.gap_s, 1)} s</span></li>`).join("")
+    || '<li class="dim"><span>no runs yet</span></li>';
 
   // incidents and events
   const incidents = view.incidents;
-  const events = NODES.flatMap(n => ((N[n].latest.diagnostics || {}).recent || []).map(e => ({ ...e, node: n })))
-    .sort((a, b) => (BigInt(b.t_ns) > BigInt(a.t_ns) ? 1 : -1));
-  const incLi = i => `<li><span>${tod(i.t)}</span><span>${esc(i.node)}</span><span>${esc(i.check)}</span><span class="val">${f(i.value, 1)} ${UNIT[i.check] ?? ""}</span><span class="dim">limit ${f(i.limit, 1)} ${UNIT[i.check] ?? ""}${i.transaction ? " · " + esc(i.transaction) : ""}</span></li>`;
+  const events = view.events.length ? view.events          // pushed at once (D-60); late connect: diagnostics
+    : NODES.flatMap(n => ((N[n].latest.diagnostics || {}).recent || []).map(e => ({ ...e, node: n })))
+      .sort((a, b) => (BigInt(b.t_ns) > BigInt(a.t_ns) ? 1 : -1));
+  const incLi = i => `<li title="${i.stages ? "stage times of this update (ms): " + esc(Object.entries(i.stages).filter(([k]) => !k.includes("/")).map(([k, v]) => k + " " + f(v)).join(" · ")) : "seq " + esc(i.seqs.join(", "))}"><span>${tod(i.t)}</span><span>${esc(i.node)}</span><span>${esc(i.check)}</span><span class="val">${f(i.value, 1)} ${UNIT[i.check] ?? ""}</span><span class="dim">limit ${f(i.limit, 1)} ${UNIT[i.check] ?? ""}${i.transaction ? " · " + esc(i.transaction) + (i.stage ? " " + esc(i.stage) : "") : ""}</span></li>` +
+    (i.stages ? `<li class="dim" style="padding-left:24px">${Object.entries(i.stages).filter(([k]) => !k.includes("/")).map(([k, v]) => `${esc(k)} <span class="num">${f(v)}</span>`).join(" · ")}</li>` : "");
+  $("#inccounts").textContent = Object.entries(view.incident_counts || {}).map(([k, n]) => `${k} ${n}`).join(" · ") || "no incidents since start";
   $("#tickinc").innerHTML = incidents.slice(0, 8).map(i =>
     `<li class="inc"><span>${tod(i.t)}</span><span>${esc(i.node)}</span><span>${esc(i.check)}</span><span>${f(i.value, 1)} > ${f(i.limit, 1)} ${UNIT[i.check] ?? ""}</span></li>`).join("")
     || '<li class="dim"><span>no incidents</span></li>';
@@ -371,16 +433,57 @@ function render() {
       <td class="num">${h.dropped ? sum(h.dropped) : "—"}</td><td class="num">${h.rejected ? sum(h.rejected) : "—"}</td>
       ${isCam ? td(v, "frame_rate_fps", f(s.frame_rate_fps, 1), "/ " + L.frame_rate_fps) : "<td>—</td>"}
       ${loop.wcet_hwm_ms !== undefined ? td(v, "camera_action_hwm_ms", f(loop.wcet_hwm_ms), "/ " + f(L.camera_action_hwm_ms, 1)) : "<td>—</td>"}
-      <td class="num">${loop.overruns ?? "—"}</td>
+      ${h.loops ? td(v, "overruns", Object.values(h.loops).reduce((a, l) => a + (l.overruns || 0), 0), "/ 0") : "<td>—</td>"}
       ${isCam ? td(v, "reprojection_px", f(s.reprojection_px), "/ " + f(L.reprojection_px, 1)) : "<td>—</td>"}</tr>`;
   }).join("");
   const rej = Object.entries(view.rejected);
   $("#rejected").textContent = rej.length ? " · monitor input rejected: " + rej.map(([k, x]) => `${k} ${x}`).join(", ") : "";
 }
 
+/* ---------- chain statistics (F-VLT-39, D-66) ---------- */
+let chainWindow = "1s";
+const STAGE_ORDER = ["camera_input", "camera_action", "to_control", "control_action", "to_galvo", "end_to_end"];
+function renderChain() {
+  const all = view.chain || {}, snap = all[chainWindow];
+  const tb = $("#chaintbl tbody"), ct = $("#camtbl tbody");
+  if (!snap || !snap.stages || !Object.keys(snap.stages).length) {
+    tb.innerHTML = `<tr><td colspan="10" class="dim">${chainWindow === "last_run" ? "no finished run yet" : "no position update with an applied target yet"}</td></tr>`;
+    ct.innerHTML = ""; $("#hist").innerHTML = ""; $("#misses").textContent = $("#notapplied").textContent = "—";
+    $("#chaincount").textContent = ""; return;
+  }
+  const B = snap.histogram.budgets_ms, S = snap.stages;
+  tb.innerHTML = STAGE_ORDER.filter(k => S[k]).map(k => {
+    const x = S[k], over = x.max > B[k] || (k === "end_to_end" && x.p99 > B[k]);
+    const c = v => `<td class="num">${f(v)}</td>`;
+    return `<tr${k === "end_to_end" ? ' style="font-weight:600"' : ""}><td>${k}</td><td class="num">${x.count}</td>${c(x.min)}${c(x.mean)}${c(x.p50)}${c(x.p95)}
+      <td class="num ${k === "end_to_end" && x.p99 > B[k] ? "cellbad" : ""}">${f(x.p99)}</td>
+      <td class="num ${over && x.max > B[k] ? "cellbad" : ""}">${f(x.max)}</td><td class="num lim">${f(B[k], 0)}</td>
+      <td class="num">${snap.shares[k] != null ? f(snap.shares[k] * 100, 0) + " %" : ""}</td></tr>`;
+  }).join("");
+  ct.innerHTML = Object.keys(S).filter(k => k.includes("/")).sort().map(k => {
+    const x = S[k], b = B[k.split("/")[1]];
+    return `<tr><td>${k}</td><td class="num">${x.count}</td><td class="num">${f(x.mean)}</td><td class="num">${f(x.p99)}</td>
+      <td class="num ${x.max > b ? "cellbad" : ""}">${f(x.max)}</td><td class="num lim">${f(b, 0)}</td></tr>`;
+  }).join("");
+  $("#chaincount").textContent = (chainWindow === "last_run" ? "run #" + snap.run_id + " · " : "") + (S.end_to_end ? S.end_to_end.count + " updates" : "");
+  $("#misses").innerHTML = `<span class="${snap.deadline_misses ? "bad" : ""}">${snap.deadline_misses}</span>`;
+  $("#notapplied").innerHTML = `<span class="${snap.not_applied ? "warn" : ""}">${snap.not_applied}</span>`;
+  const h = snap.histogram, W = 560, H = 170, n = h.counts.length, bw = W / n, top = Math.max(1, ...h.counts);
+  const bars = h.counts.map((v, i) => v ? `<rect x="${i * bw + 0.5}" y="${H - v / top * (H - 14)}" width="${bw - 1}" height="${v / top * (H - 14)}" fill="${i * h.bin_ms >= h.deadline_ms ? "#f0524f" : "#58a6ff"}"><title>${i}–${i + 1} ms: ${v}</title></rect>` : "").join("");
+  const xd = h.deadline_ms / h.bin_ms * bw;
+  const ticks = [0, 10, 20, 30, 40, 50].map(t => `<text x="${t / h.bin_ms * bw}" y="${H + 14}" fill="#7d8794" font-size="10">${t}</text>`).join("");
+  $("#hist").innerHTML = bars + `<line x1="${xd}" x2="${xd}" y1="0" y2="${H}" stroke="#f0524f" stroke-dasharray="4 3"/>
+    <text x="${xd + 4}" y="12" fill="#f0524f" font-size="11">45 ms</text>` + ticks;
+}
+document.querySelectorAll("#chainwin button").forEach(b => b.onclick = () => {
+  chainWindow = b.dataset.w;
+  document.querySelectorAll("#chainwin button").forEach(x => x.classList.toggle("active", x === b));
+  renderChain();
+});
+
 /* ---------- data and interaction ---------- */
 const source = new EventSource("/events");
-source.onmessage = e => { view = JSON.parse(e.data); lastEvent = Date.now(); render(); };
+source.onmessage = e => { view = JSON.parse(e.data); lastEvent = Date.now(); render(); renderChain(); };
 setInterval(() => { $("#offline").style.display = Date.now() - lastEvent > 2000 ? "block" : "none";
   $("#vp").textContent = `viewport ${innerWidth} × ${innerHeight}`; }, 500);
 
