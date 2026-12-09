@@ -106,6 +106,20 @@ class LaptopChainTest(unittest.TestCase):
         self.assertEqual(self.server.view(T + 500 * MS)["chain"]["session"]["stages"]["end_to_end"]["count"], 1)
         self.assertEqual(self.server.view(T + S)["chain"]["session"]["stages"]["end_to_end"]["count"], 2)
 
+    def test_stage_incident_carries_the_update(self) -> None:
+        """D-68 drill-down: a control action of 2 ms (> 1 ms, T1 stage 5) gives an incident with the update's
+        stage times."""
+        late = str(int(fx.TARGET["t_created_ns"]) + MS)
+        self.server.feed(json.dumps(fx.OBSERVATION).encode(), T)
+        self.server.feed(fx.raw(fx.TARGET, t_created_ns=late), T)
+        self.control("slot", slot())
+        self.server.feed(fx.raw(fx.GALVO_STATUS), T)
+        inc = [i for i in self.server.view(T)["incidents"] if i["check"] == "control_action"]
+        self.assertEqual(len(inc), 1)
+        self.assertEqual((inc[0]["transaction"], inc[0]["seqs"], inc[0]["limit"]), ("T1", [TSEQ], 1.0))
+        self.assertAlmostEqual(inc[0]["stages"]["control_action"], 2.0)
+        self.assertAlmostEqual(inc[0]["stages"]["end_to_end"], 22.2)
+
 
 if __name__ == "__main__":
     unittest.main()

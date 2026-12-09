@@ -197,7 +197,7 @@
         <div class="filters">
           <label class="dim">node <select id="fnode"><option value="">all</option></select></label>
           <label class="dim">check <select id="fcheck"><option value="">all</option></select></label>
-          <span class="dim" style="margin-left:auto">drill-down to stage times: part 2</span>
+          <span class="dim" style="margin-left:auto" id="inccounts"></span>
         </div>
         <ul class="evlist inclist" id="inclist"></ul></div>
       <div class="box"><h3>Node state and events since node start</h3>
@@ -238,7 +238,10 @@
 const $ = s => document.querySelector(s);
 const NODES = ["camera0", "camera1", "camera2", "control", "galvo"];
 const AMBER = new Set(["software_version", "setup_revision", "clock_steps", "clock_stopped"]);
-const UNIT = { camera_input: "ms", camera_action: "ms", clock_offset: "ms", time_backwards: "ms", frame_rate: "fps", timestamp_order: "" };
+const UNIT = { camera_input: "ms", camera_action: "ms", clock_offset: "ms", time_backwards: "ms", frame_rate: "fps", timestamp_order: "",
+  to_control: "ms", control_action: "ms", to_galvo: "ms", deadline: "ms", time_order: "ms", applied_after_expiry: "ms",
+  target_rate: "/s", galvo_status_rate: "/s", ball_speed: "mm/s", ball_accel: "mm/s²", fusion_residual: "px",
+  ball_outside_cube: "mm", missed_alarm: "ms", camera_status: "ms" };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const f = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v))) ? "—" : Number(v).toFixed(d);
 const tod = ns => { try { return new Date(Number(BigInt(ns) / 1000000n)).toISOString().slice(11, 23); } catch { return "—"; } };
@@ -383,7 +386,9 @@ function render() {
   const events = view.events.length ? view.events          // pushed at once (D-60); late connect: diagnostics
     : NODES.flatMap(n => ((N[n].latest.diagnostics || {}).recent || []).map(e => ({ ...e, node: n })))
       .sort((a, b) => (BigInt(b.t_ns) > BigInt(a.t_ns) ? 1 : -1));
-  const incLi = i => `<li><span>${tod(i.t)}</span><span>${esc(i.node)}</span><span>${esc(i.check)}</span><span class="val">${f(i.value, 1)} ${UNIT[i.check] ?? ""}</span><span class="dim">limit ${f(i.limit, 1)} ${UNIT[i.check] ?? ""}${i.transaction ? " · " + esc(i.transaction) : ""}</span></li>`;
+  const incLi = i => `<li title="${i.stages ? "stage times of this update (ms): " + esc(Object.entries(i.stages).filter(([k]) => !k.includes("/")).map(([k, v]) => k + " " + f(v)).join(" · ")) : "seq " + esc(i.seqs.join(", "))}"><span>${tod(i.t)}</span><span>${esc(i.node)}</span><span>${esc(i.check)}</span><span class="val">${f(i.value, 1)} ${UNIT[i.check] ?? ""}</span><span class="dim">limit ${f(i.limit, 1)} ${UNIT[i.check] ?? ""}${i.transaction ? " · " + esc(i.transaction) + (i.stage ? " " + esc(i.stage) : "") : ""}</span></li>` +
+    (i.stages ? `<li class="dim" style="padding-left:24px">${Object.entries(i.stages).filter(([k]) => !k.includes("/")).map(([k, v]) => `${esc(k)} <span class="num">${f(v)}</span>`).join(" · ")}</li>` : "");
+  $("#inccounts").textContent = Object.entries(view.incident_counts || {}).map(([k, n]) => `${k} ${n}`).join(" · ") || "no incidents since start";
   $("#tickinc").innerHTML = incidents.slice(0, 8).map(i =>
     `<li class="inc"><span>${tod(i.t)}</span><span>${esc(i.node)}</span><span>${esc(i.check)}</span><span>${f(i.value, 1)} > ${f(i.limit, 1)} ${UNIT[i.check] ?? ""}</span></li>`).join("")
     || '<li class="dim"><span>no incidents</span></li>';

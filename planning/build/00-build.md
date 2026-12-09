@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 75
+revision: 76
 created: 2026-11-02T15:27
-updated: 2026-12-10T03:45
+updated: 2026-12-10T04:40
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -145,6 +145,7 @@ register: —
 | 2026-12-10 02:10 | VLT | synthesis | slice done | S7 part 2, slice 1: control and galvo in the dashboard — limits of the control and galvo values, run and event history, galvo stand-in `status` / `target_record`, control `latch` as the §11.1 object (code drift fixed), world → monitor test (D-59 … D-62). 230 tests green. Finding: the control node reports no loop high-water mark, so its 1 ms step WCET cannot be shown yet. Synthesis rev 16 |
 | 2026-12-10 03:00 | VLT | synthesis | slice done | S7 part 2, slice 2: fused ball, aim point and measured spot drawn into each camera image, matched by the frame the control node fused, projected on the laptop in plain Python (D-63 … D-65). 238 tests green. **Finding S7-2:** with one camera's calibration 5 px off, the fusion spreads the error — a second camera shows the same offset, so F-VLT-38's acceptance "the other two match" does not hold; reword or add a leave-one-out check (sponsor). Synthesis rev 17 |
 | 2026-12-10 03:45 | VLT | synthesis | slice done | S7 part 2, slice 3: chain statistics recomputed on the laptop with the control node's ChainStats from the mirror stream and slot records — equal to the node's own in the world test; dashboard tab with windows, budgets, histogram; per-run and session statistics in the session file (D-66, D-67). 244 tests green. Synthesis rev 18 |
+| 2026-12-10 04:40 | VLT | synthesis | slice done | S7 part 2, slice 4: cross-node checks — sent vs received with newest-wins, Target rejected / not applied / after expiry / laser without request, chain stages per update with drill-down, time order, galvo clock and rates, ball-track plausibility, recomputed aiming alarm and camera status; counts per check (D-68 … D-70). Healthy world: no incident; misaimed galvo: node and laptop agree. **Finding S7-3:** the `to_galvo` budget 4 ms (D-53) was too tight by design (control action + to_galvo = 5 ms placement lead) — revised to 5 ms. 257 tests green. Synthesis rev 19 |
 
 ## Open items for the Director
 

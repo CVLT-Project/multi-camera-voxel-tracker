@@ -43,7 +43,7 @@ class PlausibilityTest(unittest.TestCase):
         self.assertEqual((inc.transaction, inc.stage, inc.node, inc.seqs), ("T1", "camera_action", NODE, (2,)))
         self.assertAlmostEqual(inc.value, 5.0, places=3)
         self.assertEqual(inc.limit, WCET_MS["T1"]["camera_action"])
-        self.assertEqual(WCET_MS["T1"], {"camera_input": 6.0, "camera_action": 4.0})
+        self.assertEqual({k: WCET_MS["T1"][k] for k in ("camera_input", "camera_action")}, {"camera_input": 6.0, "camera_action": 4.0})
 
     def test_timestamp_order_and_backwards(self) -> None:
         bad_order = obs(seq=1, t_detected_ns=T_EXP + 1 * MS)        # detected before readout

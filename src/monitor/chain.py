@@ -56,8 +56,9 @@ class LaptopChain:
     def target(self, t: Target) -> None:
         _put(self._targets, t.seq, t)
 
-    def galvo_status(self, s: GalvoStatus) -> None:
-        self.stats.applied(s)
+    def galvo_status(self, s: GalvoStatus) -> dict[str, float] | None:
+        """The completed update's stages (ms), if this status completes one."""
+        return self.stats.applied(s)
 
     def slot(self, p: dict[str, Any]) -> None:
         for r in p.get("received", ()):

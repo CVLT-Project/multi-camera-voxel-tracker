@@ -13,6 +13,8 @@ of all nodes are kept, not only the newest (D-60). Each camera image gets the fu
 and spot of the matching control slot, projected on the laptop (F-VLT-38, D-63, D-64). Chain
 statistics are recomputed from the mirror stream and the slot records with the control node's own
 ChainStats; each run's and, at close, the session's go into the session file (F-VLT-39, D-66, D-67).
+The cross-node checks run on everything that arrives complete; incidents are also counted per check
+(D-68 … D-70).
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from common.messages import NODES, CameraCalibration, GalvoStatus, MessageCodec,
     Rejected, Target
 from monitor.chain import LaptopChain
 from monitor.overlay import FusedOverlay
-from monitor.plausibility import MIN_FRAME_RATE, WCET_MS, PlausibilityChecker
+from monitor.plausibility import MIN_FRAME_RATE, WCET_MS, Incident, PlausibilityChecker
 
 _S = 1_000_000_000
 _INCOMPLETE_NS = _S                      # D-19: incomplete for 1 s after the last gap
@@ -90,6 +92,7 @@ class MonitorServer:
         self._runs: deque[dict[str, Any]] = deque(maxlen=_RUNS_MAX)
         self._events: deque[dict[str, Any]] = deque(maxlen=_EVENTS_MAX)
         self._chain = LaptopChain()
+        self._incident_counts: Counter[str] = Counter()
         self._rejected: Counter[str] = Counter()
 
         session_dir.mkdir(parents=True, exist_ok=True)
@@ -133,7 +136,9 @@ class MonitorServer:
                 state["session_id"] = msg.session_id
                 state["first_clock"] = None
             self._track_seq(node, msg, t_arrival)
-            self._feed_chain(node, msg)
+            if node == "control" and msg.session_id != self._chain.session_id and self._chain.session_id is not None:
+                self._checker.reset_session()
+            entry = self._feed_chain(node, msg)
 
             if isinstance(msg, MonitorMessage):
                 state["latest"][msg.kind] = msg.payload
@@ -156,13 +161,37 @@ class MonitorServer:
                 state["mirror"][msg.type] = raw
             self._write({"t_arrival_ns": t_arrival, "datagram": raw})
 
+            incidents, stages = [], {}
             if t_arrival >= self._incomplete_until.get(node, 0):
-                for inc in self._checker.feed(node, msg, t_arrival):
-                    entry = {**inc._asdict(), "seqs": list(inc.seqs), "t_arrival_ns": t_arrival}
-                    self._incidents.appendleft(entry)
-                    self._write({"t_arrival_ns": t_arrival, "incident": entry})
+                incidents += self._checker.feed(node, msg, t_arrival)
+                if entry is not None:
+                    chained = self._checker.chain_entry(entry, msg.t_applied_ns, msg.applied_target_seq)
+                    stages = {id(i): {k: round(v, 3) for k, v in entry.items()} for i in chained}
+                    incidents += chained
+                if node == "control" and isinstance(msg, MonitorMessage) and msg.kind == "status":
+                    incidents += self._camera_status(msg, t_arrival)
+            incomplete = {n for n, until in self._incomplete_until.items() if t_arrival < until}
+            incidents += self._checker.tick(t_arrival, incomplete)
+            for inc in incidents:
+                rec = {**inc._asdict(), "seqs": list(inc.seqs), "t_arrival_ns": t_arrival,
+                       "stages": stages.get(id(inc))}                 # drill-down: the update's stage times (ms)
+                self._incidents.appendleft(rec)
+                self._incident_counts[inc.check] += 1
+                self._write({"t_arrival_ns": t_arrival, "incident": rec})
 
-    def _feed_chain(self, node: str, msg: object) -> None:
+    def _camera_status(self, msg: MonitorMessage, t_arrival: int) -> list[Incident]:
+        """D-68: the control node counts a camera usable that the laptop has not heard from for 2 s."""
+        out = []
+        for cid, st in (msg.payload.get("camera_status") or {}).items():
+            cam = self._nodes.get(f"camera{cid}")
+            if cam is None or (st.get("state") if isinstance(st, dict) else st) != "usable":
+                continue
+            if cam["last_ns"] is not None and t_arrival - cam["last_ns"] >= self._stale_ns:
+                out.append(Incident(msg.t_ns, "camera_status", None, None, "control", (), (t_arrival - cam["last_ns"]) / 1e6,
+                                    self._stale_ns / 1e6))
+        return out
+
+    def _feed_chain(self, node: str, msg: object) -> dict | None:
         """D-66: the inputs of ChainStats, rebuilt from the mirror stream and the control node's records."""
         c = self._chain
         if node == "control":
@@ -172,7 +201,7 @@ class MonitorServer:
         elif isinstance(msg, Target):
             c.target(msg)
         elif isinstance(msg, GalvoStatus):
-            c.galvo_status(msg)
+            return c.galvo_status(msg)
         elif isinstance(msg, MonitorMessage) and node == "control":
             if msg.kind == "slot":
                 c.slot(msg.payload)
@@ -180,6 +209,7 @@ class MonitorServer:
                 c.run_start()
             elif msg.kind == "run_result":
                 self._write({"chain_run": c.run_end(msg.payload.get("run_id"))})
+        return None
 
     def _track_seq(self, node: str, msg: object, t_arrival: int) -> None:
         seq = _seq_of(msg)
@@ -239,6 +269,7 @@ class MonitorServer:
                 "nodes": nodes,
                 "clock": self._worst_offset(nodes),
                 "incidents": list(self._incidents),
+                "incident_counts": dict(self._incident_counts),
                 "runs": list(self._runs),
                 "chain": self._chain.view(t_now),
                 "events": list(self._events),

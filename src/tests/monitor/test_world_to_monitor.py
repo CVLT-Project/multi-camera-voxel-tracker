@@ -97,6 +97,38 @@ class WorldToMonitorTest(unittest.TestCase):
         self.assertGreater(chain["session"]["stages"]["end_to_end"]["count"], 500)
         self.assertGreater(chain["run"]["stages"]["end_to_end"]["count"], 100)          # run started at release
 
+    def test_no_incident_in_a_healthy_run(self) -> None:
+        """D-68: every cross-node check runs on the whole world (scan-free start, arming, tracking, a run)
+        and none fires — no false alarm from the monitor."""
+        self.assertEqual(self.view["incident_counts"], {})
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs numpy and opencv-python (extra 'camera')")
+class MisaimedGalvoTest(unittest.TestCase):
+    def test_alarm_and_recomputation_agree(self) -> None:
+        """F-VLT-26 / T6: the galvo is knocked ≈ 80 mm off once tracking runs; the control node raises the
+        aiming-error alarm and latches, the laptop's recomputation agrees (no `missed_alarm`), the laser
+        never burns without a request."""
+        from common.galvo_model import GalvoModel
+        knocked = []
+
+        def knock(server, w) -> None:
+            if not knocked and w.control.last.decision.mode.value == "TRACKING":
+                knocked.append(True)
+                n = w.rig.truth
+                w.rig.truth = GalvoModel(n.origin, n.R, n.scale, (n.offset[0] + 0.03, n.offset[1]), n.spacing,
+                                         (400.0, 400.0, 400.0))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server, w = watched_world(tmp, seconds=3.0, on_slot=knock)
+            view = server.view(w.clock.mono())
+            server.close()
+        alarms = [e for e in view["events"] if e["name"] == "alarm" and e["reason"] == "aiming_error"]
+        self.assertTrue(alarms)
+        self.assertEqual(view["nodes"]["control"]["latest"]["status"]["latch"]["cause"], "aiming_error")
+        self.assertNotIn("missed_alarm", view["incident_counts"])
+        self.assertNotIn("laser_without_request", view["incident_counts"])
+
 
 @unittest.skipUnless(HAVE_DEPS, "needs numpy and opencv-python (extra 'camera')")
 class WrongCalibrationVisibleTest(unittest.TestCase):
