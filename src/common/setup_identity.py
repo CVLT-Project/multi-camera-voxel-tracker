@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from common.config import Config
+from common.galvo_model import GalvoModel
 from common.messages import CameraCalibration, MessageCodec, Rejected
 
 
@@ -67,10 +68,19 @@ class SetupIdentity:
         del content["session_id"], content["calibration_id"]
         return _sha256(content)
 
-    def store(self, path: Path, data: CameraCalibration) -> str:
-        """Write the calibration atomically with its content hash as calibration_id; return the ID."""
-        cal_id = self.calibration_id(data)
-        raw = self._codec.encode(dataclasses.replace(data, calibration_id=cal_id))
+    def store(self, path: Path, data: CameraCalibration | GalvoModel, points: int = 0,
+              residual_mm: float | None = None, created_ns: int = 0) -> str:
+        """Write the calibration atomically with its content hash as calibration_id; return the ID.
+        A GalvoModel (v8, control node only) is stored with the setup revision, the number of scan
+        points, the residual and the time (§10 `galvo_calibration`)."""
+        if isinstance(data, GalvoModel):
+            content = {"type": "GalvoCalibration", "setup_revision": self.revision, "model": data.to_dict(),
+                       "points": int(points), "residual_mm": residual_mm, "created_ns": str(created_ns)}
+            cal_id = _sha256(content)
+            raw = json.dumps({**content, "calibration_id": cal_id}, sort_keys=True, indent=1).encode("utf-8")
+        else:
+            cal_id = self.calibration_id(data)
+            raw = self._codec.encode(dataclasses.replace(data, calibration_id=cal_id))
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -102,3 +112,21 @@ class SetupIdentity:
         if cal.calibration_id != self.calibration_id(cal):
             raise SetupError(str(path), "content does not match its calibration_id")
         return cal
+
+    def load_galvo_calibration(self, path: Path) -> GalvoModel | None:
+        """The stored galvo model; None when the file is missing; SetupError when corrupt, of another
+        setup revision or altered (control node only, v8)."""
+        if not Path(path).exists():
+            return None
+        obj = _read_json_object(Path(path))
+        cal_id = obj.pop("calibration_id", None)
+        if obj.get("type") != "GalvoCalibration":
+            raise SetupError(str(path), "not a galvo calibration")
+        if obj.get("setup_revision") != self.revision:
+            raise SetupError(str(path), "setup_revision differs from this installation")
+        if cal_id != _sha256(obj):
+            raise SetupError(str(path), "content does not match its calibration_id")
+        try:
+            return GalvoModel.from_dict(obj["model"])
+        except (KeyError, ValueError) as exc:
+            raise SetupError(str(path), f"invalid galvo model ({exc})") from None

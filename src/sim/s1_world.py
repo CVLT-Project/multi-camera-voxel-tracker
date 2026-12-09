@@ -147,6 +147,7 @@ class World:
     driver: SlotDriver
     scenario: Scenario
     closers: list[Any] = field(default_factory=list)
+    rig: Any = None                                         # sim.laser_rig.LaserRig (v8)
 
     def participants(self) -> list[Any]:
         return [*self.cameras, self.galvo, self.driver]      # senders first (D-28)
@@ -159,11 +160,15 @@ class World:
 def build_world(config: Config, setup: Any, transport: str = "memory", scenario: Scenario | None = None,
                 cameras: tuple[int, ...] = (0,), camera_factory: CameraFactory | None = None,
                 start_before_ns: int = 0, monitor: Any = None, log: Any = None,
-                log_dir: Path | None = None) -> World:
+                log_dir: Path | None = None, galvo_model: Any = "nominal", galvo_truth: Any = None,
+                galvo_calibration_path: Path | None = None, recorder: Any = None) -> World:
     """`cameras`: camera IDs to simulate; `camera_factory`: builds each camera participant (default:
     the camera team's CameraNodeSim, one camera). `start_before_ns`: the clock starts this long
     before the scenario's t0 (hold, warm-up). `monitor`: a MonitorLink-like object, True for a real
-    MonitorLink from the config, None for none."""
+    MonitorLink from the config, None for none.
+    v8 (block 4): a LaserRig puts the spot of the physical galvo (`galvo_truth`, default the nominal
+    installation) into every camera that takes one (`spot_source`); the control node starts with
+    `galvo_model` ("nominal" = the true one as if a scan had run, None = no calibration: it scans)."""
     clock = SimClock(t0=(scenario.t0_ns if scenario is not None else T0_NS) - int(start_before_ns),
                      sync_limit_ns=int(config.get("clock_sync_limit_ms") * 1e6))
     if scenario is None:
@@ -210,8 +215,20 @@ def build_world(config: Config, setup: Any, transport: str = "memory", scenario:
 
     cams = [camera_factory(scenario, cid, cam_link(), clock, setup.revision) for cid in cameras]
     galvo = GalvoNodeSim(config, galvo_link, clock, setup.revision)
+    from common.galvo_model import GalvoModel
     from common.node_health import NodeHealth
+    from sim.laser_rig import LaserRig
+    size = config.get("cube_size_mm")
+    truth = galvo_truth or GalvoModel.nominal(size, config.get("galvo_mirror_spacing_mm"))
+    rig = LaserRig(galvo, scenario, size, config.get("ball_radius_mm"), truth=truth)
+    for cam in cams:
+        if hasattr(cam, "spot_source"):
+            cam.spot_source = rig
+    if galvo_model == "nominal":
+        galvo_model = truth
     health = NodeHealth(clock, setup.revision) if monitor is not None else None
-    control = ControlNode(config, setup, clock, links, log, monitor or NullMonitor(), session_id, health)
+    control = ControlNode(config, setup, clock, links, log, monitor or NullMonitor(), session_id, health,
+                          galvo_calibration_path=galvo_calibration_path, galvo_model=galvo_model,
+                          recorder=recorder)
     driver = SlotDriver(control.step, clock, int(config.get("fusion_period_ms") * 1e6))
-    return World(clock, cams, control, galvo, driver, scenario, closers)
+    return World(clock, cams, control, galvo, driver, scenario, closers, rig)

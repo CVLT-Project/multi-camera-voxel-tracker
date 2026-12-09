@@ -20,6 +20,9 @@ SAFETY_KINDS = frozenset({
     "degraded", "alarm", "sync_lost", "sync_regained", "arming_refused", "setup_invalid",
     "galvo_scan_started", "galvo_scan_failed", "galvo_scan_given_up", "effect_watchdog_expired",
     "log_dropped",
+    # names the control node's ModeMachine and ControlNode emit (blocks 2–4, D-58)
+    "safe", "armed", "disarmed", "latched", "safety_fault", "scan_start", "scan_failed", "scan_ok",
+    "check_start", "check_failed", "check_skipped", "diagnostic", "galvo_calibration_stored",
 })
 
 

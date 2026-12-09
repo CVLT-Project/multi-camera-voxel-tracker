@@ -122,9 +122,9 @@ class Target:
     t_source_ns: Ns
     t_place_ns: Ns
     t_valid_until_ns: Ns
-    position: tuple[Mm, Mm, Mm]
-    velocity: tuple[float, float, float]
-    acceleration: tuple[float, float, float]
+    mirror: tuple[float, float]           # v8: commanded mirror position, fraction of the DAC full scale (x, y)
+    mirror_rate: tuple[float, float]      # 1/s at t_place_ns
+    mirror_accel: tuple[float, float]     # 1/s² at t_place_ns
     arm_epoch: int
     laser_on: bool
     schema_version: int = SCHEMA_VERSION
@@ -281,13 +281,9 @@ class MessageCodec:
                 "t_source_ns": _encode_int64(msg.t_source_ns),
                 "t_place_ns": _encode_int64(msg.t_place_ns),
                 "t_valid_until_ns": _encode_int64(msg.t_valid_until_ns),
-                "position": {"x": float(msg.position[0]), "y": float(msg.position[1]), "z": float(msg.position[2])},
-                "velocity": {"vx": float(msg.velocity[0]), "vy": float(msg.velocity[1]), "vz": float(msg.velocity[2])},
-                "acceleration": {
-                    "ax": float(msg.acceleration[0]),
-                    "ay": float(msg.acceleration[1]),
-                    "az": float(msg.acceleration[2]),
-                },
+                "mirror": {"x": float(msg.mirror[0]), "y": float(msg.mirror[1])},
+                "mirror_rate": {"x": float(msg.mirror_rate[0]), "y": float(msg.mirror_rate[1])},
+                "mirror_accel": {"x": float(msg.mirror_accel[0]), "y": float(msg.mirror_accel[1])},
                 "arm_epoch": int(msg.arm_epoch),
                 "laser_on": bool(msg.laser_on),
             }
@@ -544,7 +540,7 @@ class MessageCodec:
         req = {
             "type", "schema_version", "session_id", "setup_revision", "seq",
             "purpose", "t_created_ns", "t_source_ns", "t_place_ns",
-            "t_valid_until_ns", "position", "velocity", "acceleration",
+            "t_valid_until_ns", "mirror", "mirror_rate", "mirror_accel",
             "arm_epoch", "laser_on",
         }
         if set(obj.keys()) != req:
@@ -568,10 +564,8 @@ class MessageCodec:
         if None in (t_cr, t_src, t_pl, t_val):
             return Rejected("field")
 
-        pos, vel, acc = obj["position"], obj["velocity"], obj["acceleration"]
-        if (not isinstance(pos, dict) or set(pos.keys()) != {"x", "y", "z"}
-                or not isinstance(vel, dict) or set(vel.keys()) != {"vx", "vy", "vz"}
-                or not isinstance(acc, dict) or set(acc.keys()) != {"ax", "ay", "az"}):
+        pos, vel, acc = obj["mirror"], obj["mirror_rate"], obj["mirror_accel"]
+        if not all(isinstance(d, dict) and set(d.keys()) == {"x", "y"} for d in (pos, vel, acc)):
             return Rejected("field")
         if not all(_is_finite_number(v) for v in (*pos.values(), *vel.values(), *acc.values())):
             return Rejected("non_finite")
@@ -590,9 +584,9 @@ class MessageCodec:
             t_source_ns=t_src,
             t_place_ns=t_pl,
             t_valid_until_ns=t_val,
-            position=(float(pos["x"]), float(pos["y"]), float(pos["z"])),
-            velocity=(float(vel["vx"]), float(vel["vy"]), float(vel["vz"])),
-            acceleration=(float(acc["ax"]), float(acc["ay"]), float(acc["az"])),
+            mirror=(float(pos["x"]), float(pos["y"])),
+            mirror_rate=(float(vel["x"]), float(vel["y"])),
+            mirror_accel=(float(acc["x"]), float(acc["y"])),
             arm_epoch=arm_epoch,
             laser_on=obj["laser_on"],
         )

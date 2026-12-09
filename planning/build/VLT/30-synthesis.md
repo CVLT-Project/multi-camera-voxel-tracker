@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 9
+revision: 15
 created: 2026-12-05T10:03
-updated: 2026-12-09T14:20
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
+updated: 2026-12-10T01:00
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
 feature: VLT
 git: yes
 ---
@@ -17,6 +17,8 @@ _Sections 13–16 of the MANIFEST document structure plus the slice log. Written
 _Scope of this revision: the control team's share of S1. That is the shared package `src/common/` (§11.8: every `common/` module except `camera_model`, `galvo_model` and `trace_pin`), plus `common/geometry.py`, its unit and contract tests and the project file `src/pyproject.toml`. The rest of S1 (ControlNode, Replay, integration with `CameraNodeSim` and `GalvoNodeSim`) follows in later blocks of this file. The camera team's standalone copies under `Camera_Node/common/` (branch `vlt/camera-synthesis`, PR #27) were reviewed on 2026-12-05 and serve as a reference only. Modules that match the concept are taken over (`messages`, `sequence`, `sim_clock`). The rest are rebuilt against §11, see the review findings below._
 
 _Scope of revision 3: the camera team's code (S1 camera part, S2 and S4 on `SimFrameSource`, branch `vlt/camera-synthesis`) moved into `src/` on this shared package, and two interface additions to `common/` approved by the control team (`ClockStatus.boottime()`, `RtLoop.run_paced()`). See *Camera code on the shared package* in §13 and the slice block *S1/S2/S4 camera part* below._
+
+_Scope of revision 10 onwards: the remaining control-node blocks on branch `vlt/control-node-remaining` (user, 2026-12-09, after PR #32 was merged): GalvoModel stand-in, EffectSupervisor, GalvoCalibration, the full ModeMachine, RunScorer, ChainStats, SessionRecorder. See *Control node, remaining blocks* in §13._
 
 _Scope of revision 8: the control node core of S1 on branch `vlt/initial_control_node_implementation` (user, 2026-12-09): ValidityGate, Triangulator, Predictor, TargetBuilder, an interim ModeMachine, ControlNode, Replay, a lockstep driver for the node simulators, a stand-in GalvoNodeSim, and OQ-18 option 1 (`calibration_valid`). See *Control node core, S1* in §13 and the slice block below. EffectSupervisor, GalvoCalibration, RunScorer, ChainStats, SessionRecorder, the full ModeMachine and GalvoModel follow in later blocks._
 
@@ -310,6 +312,86 @@ _Decided by the user on 2026-12-09: the galvo node is integrated through its mes
 | F-VLT-6/7/13/16/26/31/42, F-VLT-32/39 | — | EffectSupervisor, RunScorer, GalvoCalibration, SessionRecorder, ChainStats: next blocks |
 
 
+### Control node, remaining blocks (revision 10 onwards)
+
+_Decided by the user on 2026-12-09: PR #32 merged; the remaining control blocks on one new branch, slice by slice; **a stand-in GalvoModel** written by the control team until the laser team delivers theirs._
+
+**Design choices (stated, not silently picked — RULES §10.1)**
+
+| # | Point the concept leaves open | Choice for synthesis | Why |
+| --- | --- | --- | --- |
+| D-38 | GalvoModel is a laser-team module (§11.8) that does not exist yet | Control-team **stand-in** `common/galvo_model.py` with the §11 interface (`origin`, `params`, `envelope`, `angles`, `samples`, `beam`, `fit`). Standard XY-scanner geometry: frame origin on the second mirror's axis, z towards the aim point (§11.5), first mirror `spacing` before it; commanded → optical angle per axis `scale · a + offset`; `params` = frame rotation correction (3), spacing, scale x/y, offset x/y. Fit: Levenberg-damped Gauss–Newton on origin + params, residual = spot distance from the beam line, a weak prior towards the initial model for the near-degenerate directions (rotation vs. offset). DAC full scale ±8.9° optical and spacing 10 mm are **[estimated]** module constants until OQ-4's bench values. Extras beyond §11: `nominal(cube_size)`, `with_params`, `line_distance`; constructor `GalvoModel(origin, params, cube_size, aim)`. Its own `Ray` (same fields as CameraModel's) so the galvo node needs no OpenCV. | User decision; the galvo blocks need beam lines and a fit. The laser team replaces the file; the interface stays. |
+| D-39 | A laser spot in the hardware-free world | `sim/laser_rig.py` `LaserRig` (control team): the galvo stand-in's current target → angles with the galvo node's model (`command`) → beam of the physical galvo (`truth`, may be misaimed) → first surface hit: ball sphere, else floor / far walls, else the room floor outside the cube. Ball spots are seen only by cameras on the lit side. The control test double cameras take it as `spot_source` (with the same pixel noise); `CameraNodeSim` is not changed. Galvo state taken at the camera's step (≈ 9.5 ms after exposure). | F-VLT-6/7/26/42 need a spot that follows the real aim, including a misaimed galvo. |
+| D-40 | Values F-VLT-7/16/26/42 name, without a §10 key | Module constants in `control/effect_supervisor.py`: aiming-error limit 50 mm, persistence 500 ms, effect watchdog 500 ms, one frame period = 12.5 ms (80 fps profile minimum). **Concept drift:** F-VLT-26 says "configurable" (and F-VLT-42 for test profiles) — keys to be added in the next concept version. | `Config` rejects unknown keys (F-VLT-24); adding keys is a concept change. |
+| D-41 | EffectSupervisor details the §11 text leaves open | Spot on the ball: mean of the sphere hits of all cameras that see the spot inside their ball disc; off the ball: least-squares triangulation of ≥ 2 cameras. "While armed" = TRACKING (spot outside the cube). The F-VLT-16 window compares the exposure **start** (`t_exposure − exposure/2`) with laser-off + switch-off delay + one frame period. The watchdog runs only while the GalvoStatus says the laser is on; its origin is the reported laser-on time, then the exposure of each valid measurement, converted to the local monotonic clock at reception. Wired into ControlNode after the Predictor; alarms and the expiry are logged (`alarm`, `effect_watchdog_expired`) and reported (`aiming_error_mm`, `spot_mm`), **acted on by ModeMachine from block 4**. Control node uses `GalvoModel.nominal` until GalvoCalibration (block 3). | §11 fixes the rules, not these details. |
+| D-42 | Thresholds F-VLT-7 names ("all thresholds are configurable") without a §10 key | `run_start_amplitude_mm`, `run_end_amplitude_mm`, `release_speed_mm_s` from Config; module constants in `control/run_scorer.py` for still speed 20 mm/s, hold 0.5 s, rest still 3 s, rest window 30 mm, swing-period window 2 s, and a release window of 0.5 s after the hold ends. **Concept drift:** keys to be added with the next concept version (with D-40). | Same reason as D-40. |
+| D-43 | "Speed < 20 mm/s" on a ball held still | Still = the fused positions of the last 0.5 s lie in a box with diagonal ≤ 20 mm/s × 0.5 s = 10 mm (mean speed over the window); "still for 3 s" = still at every update for 3 s. Release: the predictor's horizontal velocity towards rest > `release_speed_mm_s` within 0.5 s after a far hold; moving away from rest cancels the hold. Hit = EffectSupervisor hit, valid ball state and the laser actually on (GalvoStatus); no ball state = gap and miss. RunScorer runs after the Target is sent; `run_start` / `run_end` events, `run_result` per run, `hit_rate_run` / `hit_rate_last_run` in `status`. | Found in the world test: the filter's speed on a held ball is noisy (p90 24 mm/s, p99 64 mm/s at σ 0.5 px — R-3), so "speed < 20 mm/s for 0.5 s" was never met and no run started. |
+| D-44 | v8 adaptation of the existing blocks (mirror commands) | `Target.mirror/mirror_rate/mirror_accel` in the codec and fixtures; `GalvoModel` rewritten for commands (D-38 superseded: `origin`, rotation `R`, per-axis `scale` (sign = orientation) and `offset`, fixed `spacing`; `command(p, clip)`, `beam(c)`, `initial()` (DLT), `fit()`; no DAC codes). `TargetBuilder.model` holds the current model (None → IDLE at (0, 0), TRACK refused); rate and acceleration by central differences of the model along the predicted path (±5 ms, exact to second order). `GalvoNodeSim.command(t)` = c + ċ·dt + ½c̈·dt² clamped to `galvo_limits` (v8 OutputStream); `LaserRig` takes that command through the physical galvo. Control node: nominal model until block 4 wires the scan. Config: `galvo_limits` {±0.8}, `galvo_mirror_spacing_mm` 10 [estimated] in `config.toml`; `effect_watchdog_ms` fixed to 500 in the demo profile. | v8 changes the interface under blocks 1, 2 and 5; one model object shared by TargetBuilder and EffectSupervisor keeps the aim and the effect check consistent. |
+| D-45 | GalvoCalibration interface details | `step(t, spot, spot_cameras, t_spot, ball, laser_on)` — **adds `t_spot`** (exposure of the newest frame used) to the §11 signature: without it the module cannot tell a frame exposed before the command settled. `Effect` gains `spot_cameras` and `t_spot`; `EffectSupervisor.evaluate(..., searching)` holds the watchdog while searching and starts it when the search ends (at the latest). Phase `IDLE` added to `ScanPhase`. | The concept fixes the rules, not how the exposure time reaches the module. |
+| D-46 | Scan constants the concept does not name | Module constants in `control/galvo_calibration.py`: search dwell 50 ms per spiral point; measurement = mean of 3 frames, lost after 150 ms; response step = ½ `galvo_search_step`, retried once in the other direction (spot found at an edge); steering step ≤ 0.15; reached within 10 mm or after 6 moves; ball margin 10 mm; ≥ 18 targets; panel = within 5 mm of the plane; ≤ 60 s; check: ≤ 250 ms per point, ≤ 1 s, ≤ 5 mm. A lost target returns to the last good command and is dropped. Every measurement is a fit point (≈ 55 for 27 targets). Each refit runs from a fresh DLT start **and** from the previous model and keeps the better one. | A fit started from an early model of few points drifted to a degenerate galvo far away (RMS 6.5 mm instead of 0.23 mm) — found by the closed-loop test. |
+| D-47 | Envelope against `galvo_limits` | The scan fails with `envelope_outside_limits` if the fitted cube envelope is not inside `galvo_limits` (F-VLT-9: the clamp would cut the cube). Finding: with the reference geometry the cube fills ≈ 60 % (x) and ≈ 70 % (y) of the full scale, so with limits ±0.8 a galvo whose mirror centre misses the cube always fails this check — the search then finds the spot and fits, but the installation must be corrected. | Reported to the sponsor; no concept change proposed. |
+| D-48 | ModeMachine interface details | `Facts` as §11 with defaults; `galvo_synced` read from `GalvoStatus.synced`; `galvo` = None when no status arrived for 100 ms (two status periods, F-VLT-25); `scan`/`check` = GalvoCalibration's outcome of the slot. `ModeMachine.request` (`start_scan`, `start_check`, `abort`) tells ControlNode what to do with GalvoCalibration; SCAN/CHECK targets carry its command, valid one slot + g. A passed scan is stored (`SetupIdentity.store`, `--galvo-calibration`, default `data/galvo_calibration.json`, git-ignored) and swapped into TargetBuilder, EffectSupervisor and GalvoCalibration. | §11 fixes the facts, not how the node acts on them. |
+| D-49 | Epochs and the galvo's first-epoch block | `arm_epoch` + 1 on every entry into a laser mode (each scan attempt, the check, tracking). START is left only when the galvo has applied one of our targets (`applied_target_seq` set, `t_applied_ns` ≥ our first slot), so epoch 0 is the one the galvo blocks. | Found by the world test: the scan's first target carried epoch 1, the galvo blocked it and the laser never came on. |
+| D-50 | Safety faults the text names, mapped to facts | kill switch; galvo restart (new galvo session after the first); galvo status lost (> 100 ms); galvo unsynced; alarm (F-VLT-16/26) and F-VLT-42 expiry while tracking (both latch); setup invalid; < 2 cameras present; galvo laser-off reason appearing in {timeout, link_error, non_finite, clamped_invalid, safe} (target timeout, output stream F-VLT-15); ball lost > `ball_loss_grace_ms`. No transition out of SAFE in the slot of the fault. An alarm in SAFE still latches. F-VLT-42 expiry or a failed outcome in a scan or check fails it (no fault). Scan failures are counted **consecutively** (a passed scan resets them, F-VLT-13 "2 consecutive"); once exhausted, SAFE stays until restart (no further scan, and no check loop). | The concept says the counter is reset only at a start; F-VLT-13 says "consecutive" — the requirement wins; reported. |
+| D-51 | Dry runs (F-VLT-33) | `laser_disabled` and `galvo_disabled`: no spot can be measured, so START → READY without a calibration and the arming check passes at once (`check_skipped` event); the laser is never allowed. | F-VLT-33: "a full run produces tracking data". |
+| D-52 | No calibration after SAFE | SAFE → READY (diagram); READY → ARMING_CHECK; the check fails at once with `no_galvo_calibration` → CALIBRATING_GALVO. | Stays inside the transitions F-VLT-41 allows (no SAFE → CALIBRATING_GALVO edge). |
+| D-53 | ChainStats stages from the timestamps the nodes have | `camera_input` (t_readout − t_exposure, budget 6 ms), `camera_action` (t_sent − t_readout, 4 ms), `to_control` (drain time − t_sent: transmission **and** the wait for the step, 12 ms — the links keep no per-datagram receive stamp), `control_action` (Target t_created − drain time, 1 ms), `to_galvo` (GalvoStatus t_applied − t_created: transmission and the wait for t_place, 4 ms), `end_to_end` (t_applied − t_exposure). Chain stages from the camera with the oldest exposure used, so they add up exactly; each camera's own stages as `cameraN/<stage>`; a camera counts only with a new frame. The wait for the next frame and the mirror settling are not visible (NF-VLT-29). | F-VLT-39 lists stages the stamps can only partly separate. |
+| D-54 | Where the statistics go | `ControlNode.chain`: snapshots for 1 s / run / session (count, min, max, mean, std, p50, p95, p99, shares, 1 ms histogram with the 45 ms limit and stage budgets, deadline misses, targets never applied); the run snapshot is kept at each run end (`last_run_chain`). Showing and saving them on the laptop is S7 part 2 (no new monitor payload field now). | The monitor side is a later slice; §11.1 payloads stay unchanged. |
+| D-55 | Size bound of a recording | 512 MB per session (module constant; no §10 key); at the bound one `limit` record, then nothing; queue full → record dropped and counted. A recording with a limit or drops is marked incomplete by the reader. File `session-<session_id>.vltr` in `--log-dir` when `record_session` is set. | F-VLT-32 asks for a bound, not a value. |
+| D-56 | Recording format and replay | Length-prefixed records (`VLTR`, kind, t, mono, length): per slot the clock (t_start, mono, sync) and the three drain results (messages as wire bytes, rejected counts, new sessions), then Target, Decision, Effect and mode events; at the start the session header and the galvo model. `sim/replay.replay_recording` feeds them through a fresh ControlNode on a clock frozen at each slot start and compares decisions, targets and alarms. Exact for simulated sessions; on hardware the clock moves inside a step, so a decision on a time boundary can differ by one slot. | Concept: "Replay reads it back"; the format is synthesis's. |
+| D-57 | F-VLT-42 "without a ball" during a scan or check | A located spot counts unless it lies within ball radius + 10 mm of the fused ball (same rule as GalvoCalibration); before, any ball in view voided every measurement. | Found by the recording test: with the ball hanging in the cube the scan failed by F-VLT-42 after 0.5 s. |
+| D-58 | EventLog safety kinds | The names ModeMachine and ControlNode emit (`safe`, `armed`, `disarmed`, `latched`, `safety_fault`, scan and check events, `diagnostic`) are added to the kinds written beyond the size bound. | The S1 list used other names (`safe_state`, `arm`, …) than the code emits. |
+
+**Unit tests** — `src/tests/control/`
+
+| Module | Test | Input → expected | Requirement |
+| --- | --- | --- | --- |
+| `common/galvo_model.py` (v8) | `test_command_then_beam_passes_through_point` | command(p) → beam passes through p (≤ 1e-6 mm), nominal and 'true' galvo (moved, turned, y mirrored) | F-VLT-5, F-VLT-13 |
+| | `test_envelope_inside_full_scale_and_clipping` | nominal cube envelope inside ±0.8; a point far outside → clipped to the envelope | F-VLT-9, NF-VLT-32 |
+| | `test_initial_without_prior_knowledge` | DLT from 9 points on 2 planes → origin within 400 mm (depth weakly observable at 3 m), RMS < 10 mm | F-VLT-13 |
+| | `test_initial_needs_two_planes` | 5 points, or 9 on one plane → ValueError | F-VLT-13 |
+| | `test_fit_from_initial_recovers_the_galvo` | 27 points, 0.3 mm noise → RMS < 1 mm, aim error < 1 mm at grid and inner points | F-VLT-13, NF-VLT-32 |
+| | `test_fit_needs_six_points` | < 6 points → ValueError | F-VLT-13 |
+| `control/target_builder.py` (v8) | `test_mirror_rate_and_accel_follow_the_path` | c + ċ·dt + ½c̈·dt² at 5 and 12.5 ms stays within 0.05 mm of the model's command of the path (v 1 m/s, a = g) | F-VLT-5 |
+| | `test_without_model` | no model → IDLE at (0, 0); TRACK → ValueError | F-VLT-5 |
+| `sim/galvo_node_sim.py` (v8) | `test_command_follows_rate_and_clamps_to_limits` | rate and acceleration applied; beyond `galvo_limits` → clamped | F-VLT-9 |
+| `control/galvo_calibration.py` | `test_square_spiral` | first 9 cells, 25 distinct within ring 2 | F-VLT-13 |
+| | `test_scan_without_prior_model` | closed loop, no model, y mirrored → ok, RMS ≤ 3 mm, < 60 s, aim error < 2 mm at 50 random cube points | F-VLT-13 |
+| | `test_search_finds_a_galvo_aimed_off_the_cube` | mirror centre 56 mm beside the cube, not seen → spiral finds the spot; fails `envelope_outside_limits` (D-47), model RMS < 3 mm | F-VLT-9, F-VLT-13 |
+| | `test_covered_galvo_fails_after_search_limit` | never seen → `search_timeout` at `galvo_search_max_s` … +100 ms | F-VLT-13, F-VLT-42 |
+| | `test_stored_model_needs_no_search` | start from the stored model → spot found at the first point, ok | F-VLT-13 |
+| | `test_ball_in_the_cube` | still ball at (200, 200, 150) → ok; no measurement within radius + 10 mm of the ball | F-VLT-13 |
+| | `test_abort` | abort → IDLE, step returns nothing | F-VLT-13, F-VLT-21 |
+| | `test_check_passes` | fitted model → ok, max error ≤ 5 mm, ≤ 1 s | F-VLT-31 |
+| | `test_moved_galvo_fails_the_check` | x offset +0.004 rad (≈ 14 mm) → `check_error` | F-VLT-31 |
+| | `test_hidden_point_is_replaced` | ball on the beam to check point 1 → replaced by the nearest grid point on the same panel; ok | F-VLT-31 |
+| | `test_no_spot_fails` | spot never seen → `check_no_spot` ≤ 260 ms | F-VLT-31, F-VLT-42 |
+| `control/effect_supervisor.py` | `test_aiming_error_on_ball_and_hit` | beam at the ball centre → error < 1 mm, hit; beam 12 mm beside → the perpendicular distance ± 1 mm | F-VLT-6, F-VLT-7 |
+| | `test_off_ball_spot_needs_two_cameras` | floor spot from 2 cameras → located ≤ 1 mm, error > 50 mm; from 1 camera → unmeasurable (None, never 0) | F-VLT-6 |
+| | `test_hit_only_within_one_frame_period` | observation one frame period + 1 ms old → no hit | F-VLT-7 |
+| | `test_spot_outside_cube_only_while_armed` | 50 mm outside in TRACKING → `spot_outside_cube`; READY or 10 mm outside → none | F-VLT-26 (T3) |
+| | `test_spot_while_laser_off_window` | exposure start at off + 8 ms + one frame period → no alarm; 1 ns later → `spot_while_laser_off` | F-VLT-16 |
+| | `test_aiming_error_persistence` | error > 50 mm with unmeasurable slots between → alarm exactly 500 ms after the first exposure; one error ≤ 50 mm ends the episode | F-VLT-26 (T6) |
+| | `test_watchdog_tracking` | valid at 390 ms → not expired at 490 ms after it, expired at 505 ms; sticky after a later valid measurement; cleared by laser off | F-VLT-42 |
+| | `test_watchdog_held_while_searching` | 3 s search without a spot → no expiry; spot found → expiry 500 ms after the search ended, not before | F-VLT-42 (v8 exception) |
+| | `test_watchdog_from_first_placement_and_scan_measurement` | no spot after laser-on → expired after 500 ms; scan: one camera does not count, two without a ball do | F-VLT-42 |
+| `control/run_scorer.py` | `test_release_start_end_and_score` | damped swing released after a 2 s hold → one start ≤ 0.2 s after release, one end within one swing period of the envelope crossing 50 mm, completed, hit rate 1 | F-VLT-7 |
+| | `test_half_hits_and_gaps` | every second update a hit, 0.3 s without ball state → gap 0.3 s, hit rate as counted | F-VLT-7 |
+| | `test_laser_off_is_a_miss` | laser off → hit rate 0 | F-VLT-7 |
+| | `test_carrying_outward_does_not_start` | carried out from rest, or moved further out after a hold → no start | F-VLT-7 |
+| | `test_no_hold_no_start` | already swinging, never held → no start | F-VLT-7 |
+| | `test_safe_aborts` | safe at 3 s → aborted, duration ≈ 3 s | F-VLT-7, ADR-VLT-006 |
+| | `test_rest_follows_still_ball` | still 3 s at 22 mm from rest → rest updated; at 40 mm → unchanged | F-VLT-7 |
+
+**Integration tests** — `tests/control/test_effect_end_to_end.py` (three test-double cameras σ 0.5 px + LaserRig → ControlNode → galvo stand-in, memory transport)
+
+| Scenario | Expected | Requirements |
+| --- | --- | --- |
+| Held-then-released swing, galvo as modelled | aiming error measurable in > 80 % of tracking slots, p95 < 10 mm; hit in > 80 %; no alarm, no watchdog expiry | F-VLT-6, F-VLT-7, F-VLT-26, F-VLT-42 |
+| Misaimed galvo (x offset 0.03 rad ≈ 80–100 mm) | `aiming_error` alarm 500–600 ms after tracking starts | F-VLT-26 (T6) |
+| Spot never seen | watchdog expired 500–600 ms after tracking (laser-on) starts | F-VLT-42 |
+| Held-then-released swing, run scoring | one `run_start` (120 ms after the release), run still active at 6 s, hit rate > 0.9 (measured 1.0) | F-VLT-7 |
+
 ## Slice log
 
 <!-- One block per slice, in order. Written after the slice, never before. -->
@@ -456,6 +538,54 @@ _Decided by the user on 2026-12-09: the galvo node is integrated through its mes
 - **Changes:** `common/messages.py`: `Observation.calibration_valid` loses its default `True`; `sim/camera_node_sim.py` (camera-team module): sets `calibration_valid=True` (the simulated camera always holds its announced calibration); tests that build Observations by hand set it (`tests/camera/test_camera_contracts.py`, `tests/camera/test_camera_node_e2e.py`, `tests/control/helpers.py`). `camera/camera_node.py` already sets it per the §10 rule.
 - **Tests:** 156 run, OK with 1 expected failure — `python3 -m unittest discover -s src -t src -p "test_*.py"`.
 - **Commit:** `build(VLT): S1 calibration_valid required — synthesized from 20-concept.v7.md@2`.
+### Remaining blocks, 1 — GalvoModel stand-in
+
+- **Traces to:** F-VLT-5, F-VLT-9, F-VLT-13, F-VLT-15, NF-VLT-32 (stand-in, D-38).
+- **Decision by the user (2026-12-09):** stand-in GalvoModel; branch `vlt/control-node-remaining` from `main` after PR #32.
+- **Red → green:** `tests/control/test_galvo_model.py` (5) → `common/galvo_model.py`.
+- **Numbers:** nominal envelope −5.4 … 5.4° (x), −6.2 … 5.8° (y); fit on the 27-point scan with 0.5 mm spot noise: RMS 0.75 mm, aim error after the fit 0.25–1.0 mm (nominal model: 25 mm).
+- **Tests:** full runner green (see the commit).
+- **Open:** OQ-4 values (full scale, spacing) from the laser team; the laser team replaces the stand-in.
+### Remaining blocks, 2 — EffectSupervisor and the simulated laser spot
+
+- **Traces to:** F-VLT-6, F-VLT-7 (hit), F-VLT-16, F-VLT-26, F-VLT-42 (decision part; the reaction follows with ModeMachine).
+- **Red → green:** `tests/control/test_effect_supervisor.py` (8), `tests/control/test_effect_end_to_end.py` (3) → `control/effect_supervisor.py`, `sim/laser_rig.py`, spot in `tests/control/synthetic_cameras.py`, ControlNode wiring (D-39 … D-41). Test expectations corrected, not the code: the error for a beam 12 mm beside the centre is the perpendicular distance (≈ 10 mm), not 12 mm; a watchdog boundary was off by 10 ms in the test; with the misaimed galvo the swinging ball sometimes crosses the beam, so a measured error ≤ 50 mm ends the episode and the alarm repeats (no ModeMachine reaction yet).
+- **Numbers:** tracking with σ 0.5 px, 6.5 s after 0.5 s of tracking: aiming error measurable in 649/649 slots, p50 0.9 mm, p95 1.8 mm, p99 2.3 mm; hit in every slot. Misaimed galvo: alarm 500–600 ms after tracking starts. No spot: watchdog expired 500–600 ms after laser-on.
+- **Tests:** 175 run, OK with 1 expected failure.
+- **Open:** D-40 keys for the next concept version; ModeMachine reaction (block 4); GalvoCalibration replaces the nominal model (block 3).
+### Remaining blocks, 5 — RunScorer (ahead of 3 and 4)
+
+- **Order:** block 3 (GalvoCalibration) waits for the v8 decision (mirror commands; where the model lives decides the fit input); block 4 (full ModeMachine) needs the scan and check outcomes of block 3. RunScorer depends on neither, so it comes first (2026-12-09).
+- **Traces to:** F-VLT-7, ADR-VLT-006.
+- **Red → green:** `tests/control/test_run_scorer.py` (7), `test_effect_end_to_end.py::test_run_detected_and_scored` → `control/run_scorer.py`, ControlNode wiring (D-42, D-43). Code bug found by the world test and fixed: stillness from the filter's instantaneous speed never held on a still ball with noise (R-3) → position window (D-43).
+- **Numbers:** world with σ 0.5 px: run start 120 ms after the release; hit rate 1.0 over the first 3 s of the run.
+- **Tests:** 183 run, OK with 1 expected failure.
+- **Open:** D-42 keys for the next concept version; run end in the world needs a longer or more damped scenario (covered by the unit test); F-VLT-7 acceptance on the reference data set (S6).
+
+### Remaining blocks, 3 — v8 mirror commands and GalvoCalibration
+
+- **Traces to:** F-VLT-5, F-VLT-9, F-VLT-13, F-VLT-31, F-VLT-42 (v8), NF-VLT-32.
+- **Decision by the sponsor (2026-12-09):** concept v8 accepted (`concept(VLT): rev 8`, committed before this code); the scan design is the user's (search, response, steering).
+- **Red → green:** v8 adaptation (D-44) — `test_messages`, `test_config`, `test_galvo_model` (6), `test_targets_and_modes` (+2), `test_galvo_node_sim` (+1), `test_effect_end_to_end` → codec, config, `common/galvo_model.py`, `control/target_builder.py`, `sim/galvo_node_sim.py`, `sim/laser_rig.py`; GalvoCalibration (D-45 … D-47) — `test_galvo_calibration.py` (11), `test_effect_supervisor.py::test_watchdog_held_while_searching` → `control/galvo_calibration.py`, `control/effect_supervisor.py`. Code bugs found by the closed-loop test and fixed: steering phase never entered; a refit drifting to a degenerate galvo (D-46); a lost target ending the scan before re-acquisition; response step at the edge losing the spot.
+- **Numbers (closed loop, 0.3 mm spot noise, 80 fps, 15 ms latency):** scan without prior model 2.8 s, 56 measurements, 27 targets, RMS 0.23 mm, aim error < 2 mm everywhere in the cube; covered galvo fails at 20.0 s; arming check ≈ 0.2 s.
+- **Tests:** 199 run, OK with 1 expected failure (≈ 38 s; the scan tests ≈ 25 s).
+- **Open:** wiring into ControlNode and ModeMachine (block 4: start scan/check, laser only via SCAN/CHECK targets, model swap into TargetBuilder and EffectSupervisor, `galvo_scan_max_attempts`); storing and loading the model (`galvo_calibration`, tied to `setup_revision`); `galvo_mirror_spacing_mm` and `galvo_settle_ms` from the laser team (OQ-4); the laser team's node must speak the v8 Target; D-47 finding to the sponsor.
+
+### Remaining blocks, 4 — full ModeMachine
+
+- **Traces to:** F-VLT-8, F-VLT-11, F-VLT-13, F-VLT-20, F-VLT-21, F-VLT-25, F-VLT-26, F-VLT-28, F-VLT-30, F-VLT-31, F-VLT-33, F-VLT-35, F-VLT-41, F-VLT-42.
+- **Red → green:** `test_targets_and_modes.py` ModeMachineTest (14, replacing the interim three), `test_modes_end_to_end.py` (3), `test_setup_identity.py::test_store_and_load_galvo_calibration`, adapted world tests (`test_effect_end_to_end.py`: the galvo is knocked / the spot hidden **after** arming; `test_control_node.py`: ARMING_CHECK before TRACKING) → `control/mode_machine.py` (full rule set), ControlNode wiring, `SetupIdentity.store/load_galvo_calibration`, `GalvoModel.to_dict/from_dict`, LaserRig in `build_world` (D-48 … D-52). Code bugs found by the tests and fixed: the galvo's first-epoch block (D-49); SAFE → READY in the same slot as the fault.
+- **Numbers (world, σ 0.5 px):** first start without calibration: scan 3.2 s, then READY, arming check ≈ 70 ms, TRACKING; restart loads the stored model, no scan. Kill switch mid-scan: SAFE ≤ 100 ms, scan aborted, nothing stored. Covered galvo (search limit 2 s in the test profile): two attempts with a new epoch each, laser off between, SAFE `galvo_scan_exhausted`. Knocked galvo while tracking: `aiming_error` alarm 500–600 ms after, SAFE latched in the same slot.
+- **Tests:** 213 run, OK with 1 expected failure (≈ 50 s).
+- **Open:** F-VLT-42 search limit in the real profile is 20 s (world tests use 2 s); D-50 counter deviation to the sponsor; ChainStats and SessionRecorder (block 6); the laser team's GalvoNode must block the first epoch per session as the stand-in does.
+
+### Remaining blocks, 6 — ChainStats and SessionRecorder
+
+- **Traces to:** F-VLT-32, F-VLT-39, NF-VLT-18, NF-VLT-22, F-VLT-42 (D-57).
+- **Red → green:** `tests/control/test_chain_and_recording.py` (7): stages add up, same frame counted once, never-applied targets, + 5 ms in one stage shows only there, windows / runs / deadline, world chain, record → replay identical, writer process with size limit; `test_effect_supervisor.py::test_scan_spot_counts_with_a_ball_elsewhere` → `control/chain_stats.py`, `control/session_recorder.py`, `sim/replay.replay_recording`, ControlNode wiring, `build_world(recorder=)`, EffectSupervisor fix (D-53 … D-58).
+- **Numbers (world, σ 0.5 px):** visible chain end to end 20.7 ms (sim latencies are fixed); sum of stage means = end-to-end mean; `to_galvo` ≈ 5 ms (placement lead). Recorded 9 s session (scan, check, tracking, kill switch): 900 slots replayed, 0 mismatches.
+- **Tests:** 221 run, OK with 1 expected failure (≈ 60 s).
+- **Open:** dashboard view and per-run file of the chain statistics on the laptop (S7 part 2); NF-VLT-18 acceptance on hardware (S8); per-datagram receive stamps (SO_TIMESTAMP) would split `to_control`.
 
 ## 14. Synthesis Gap Analysis
 

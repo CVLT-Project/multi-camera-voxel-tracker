@@ -70,6 +70,13 @@ def _table(fields: tuple[str, ...], item: Callable[[Any], Any]):
     return parse
 
 
+def _galvo_limits(v: Any) -> tuple[float, float, float, float]:
+    x0, x1, y0, y1 = _table(("x_min", "x_max", "y_min", "y_max"), _number(-1.0, 1.0))(v)
+    if not (x0 < x1 and y0 < y1):
+        raise ValueError("must have x_min < x_max and y_min < y_max")
+    return x0, x1, y0, y1
+
+
 def _host_port(v: Any) -> tuple[str, int]:
     host, sep, port = v.rpartition(":") if isinstance(v, str) else ("", "", "")
     if not sep or not host or not port.isdigit() or not 1 <= int(port) <= 65535:
@@ -135,6 +142,15 @@ _SHARED: dict[str, _Key] = {
     "spot_outside_cube_mm": _Key(_POSITIVE, 20.0),
     "galvo_scan_max_attempts": _Key(_int(1, 5), 2),
     "galvo_fit_max_residual_mm": _Key(_POSITIVE, 3.0),
+    # v8: mirror commands and the search-based galvo scan (F-VLT-9/13/42), effect limits (F-VLT-26/42, D-40)
+    "galvo_limits": _Key(_galvo_limits),
+    "galvo_mirror_spacing_mm": _Key(_number(1, 50)),
+    "galvo_search_max_s": _Key(_number(1, 30), 20.0),
+    "galvo_search_step": _Key(_number(0.005, 0.2), 0.05),
+    "galvo_settle_ms": _Key(_number(1, 50), 5.0),
+    "aiming_error_max_mm": _Key(_POSITIVE, 50.0),
+    "aiming_error_persist_ms": _Key(_int(100, 1000), 500),
+    "effect_watchdog_ms": _Key(_int(100, 500), 500),
     "galvo_block_ms": _Key(_POSITIVE, 0.5),
     "galvo_watchdog_s": _Key(_number(1, 15), 1.0),
     "laser_guard_heartbeat_ms": _Key(_POSITIVE, 20.0),
@@ -234,7 +250,7 @@ def _check_rules(c: dict[str, Any]) -> None:
     """Cross-field rules of §11 Config and the fixed demo profile of §10."""
     if c["profile"] == "demo":
         for key, fixed in (("run_start_amplitude_mm", 100.0), ("run_end_amplitude_mm", 50.0),
-                           ("laser_timeout_ms", 100)):
+                           ("laser_timeout_ms", 100), ("effect_watchdog_ms", 500)):
             if c[key] != fixed:
                 raise ConfigError(key, f"fixed to {fixed} in the demo profile")
     if c["observation_max_age_ms"] + c["placement_lead_ms"] > c["prediction_horizon_max_ms"]:

@@ -63,9 +63,9 @@ TARGET = {
     "t_source_ns": "1795432800123456789",
     "t_place_ns": "1795432800145656789",
     "t_valid_until_ns": "1795432800157656789",
-    "position": {"x": 298.4, "y": 305.1, "z": 352.7},
-    "velocity": {"vx": -812.0, "vy": 36.5, "vz": 95.2},
-    "acceleration": {"ax": 1650.0, "ay": -12.0, "az": -410.0},
+    "mirror": {"x": 0.2134, "y": -0.0871},
+    "mirror_rate": {"x": -1.92, "y": 0.41},
+    "mirror_accel": {"x": 3.7, "y": -0.9},
     "arm_epoch": 7,
     "laser_on": True,
 }

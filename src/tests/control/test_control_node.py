@@ -151,8 +151,10 @@ class S1EndToEndTest(unittest.TestCase):
         w.close()
         modes = [r.decision.mode.value for r in rec]
         self.assertIn(modes[0], ("START", "READY"))                              # READY once 2 cameras are validated
-        first_tracking = modes.index("TRACKING")
-        self.assertAlmostEqual(first_tracking, 200, delta=3)                    # ≥ 2 cameras see the ball for 2 s
+        first_check, first_tracking = modes.index("ARMING_CHECK"), modes.index("TRACKING")
+        self.assertAlmostEqual(first_check, 200, delta=3)                       # ≥ 2 cameras see the ball for 2 s
+        self.assertLessEqual(first_tracking - first_check, 100)                 # F-VLT-31: check ≤ 1 s (≈ 70 ms)
+        self.assertEqual(modes[first_check:first_tracking], ["ARMING_CHECK"] * (first_tracking - first_check))
         self.assertEqual(len(rec), len({r.target.seq for r in rec}))             # one Target per slot
         self.assertTrue(all(r.t_slot % (10 * MS) == 0 for r in rec))             # on the 10 ms grid
         errs = [math.dist(r.fix.position, sc.ball(r.fix.t_fuse)) for r in rec if r.fix is not None]
