@@ -56,7 +56,7 @@ class Cam:
             t_exposure_ns=t_exposure, t_ball_sample_ns=None if ball is None else (t_ball or t_exposure),
             t_spot_sample_ns=None if spot is None else t_exposure,
             t_readout_ns=t_exposure + 6 * MS, t_detected_ns=t_exposure + 9 * MS, t_sent_ns=t_exposure + 9_500_000,
-            exposure_us=800, analogue_gain=2.0, ball=ball, spot=spot, clock_offset_ns=0, synced=True,
+            exposure_us=800, analogue_gain=2.0, ball=ball, spot=spot, clock_offset_ns=0, synced=True, calibration_valid=True,
         )
         self.seq += 1
         return dataclasses.replace(o, **changes) if changes else o

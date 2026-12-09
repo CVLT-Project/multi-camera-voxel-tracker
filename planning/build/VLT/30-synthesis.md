@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 8
+revision: 9
 created: 2026-12-05T10:03
-updated: 2026-12-09T00:30
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
+updated: 2026-12-09T14:20
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
 feature: VLT
 git: yes
 ---
@@ -449,6 +449,13 @@ _Decided by the user on 2026-12-09: the galvo node is integrated through its mes
 - **D-33 with the test double (same noise model, new random stream):** swinging p99 1.46 mm (real horizons) / 2.35 mm (45 ms); release 1.69 / 3.48 mm; line 1.05 mm; circle 1.66 mm — same picture as the table above.
 - **Smoke run:** `control_node --sim --fast --seconds 5`: 500 Targets, 500 observations from camera 0, mode START, nothing rejected, galvo stand-in applied 499 targets.
 - **Concept v7 list, item 3, now reads:** no change to CameraNodeSim; the S1 world's camera factory and `CameraNodeSimDriver` instead. Note for the camera team: one clock per simulator, set to the shared time before each `run(until=now)`, is enough to step several of them in lockstep — the change on their side may be small.
+### S1 control core — `calibration_valid` required (concept v7)
+
+- **Traces to:** F-VLT-12, F-VLT-23, D-27 (OQ-18 option 1, resolved in v7).
+- **Decision by the sponsor (2026-12-09):** `calibration_valid` is required without default (concept v7 §10); the user had both changes made at once, the one line in the camera team's simulator included.
+- **Changes:** `common/messages.py`: `Observation.calibration_valid` loses its default `True`; `sim/camera_node_sim.py` (camera-team module): sets `calibration_valid=True` (the simulated camera always holds its announced calibration); tests that build Observations by hand set it (`tests/camera/test_camera_contracts.py`, `tests/camera/test_camera_node_e2e.py`, `tests/control/helpers.py`). `camera/camera_node.py` already sets it per the §10 rule.
+- **Tests:** 156 run, OK with 1 expected failure — `python3 -m unittest discover -s src -t src -p "test_*.py"`.
+- **Commit:** `build(VLT): S1 calibration_valid required — synthesized from 20-concept.v7.md@2`.
 
 ## 14. Synthesis Gap Analysis
 

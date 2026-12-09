@@ -113,6 +113,7 @@ class CameraNodeSim:
             spot=spot_obs,
             clock_offset_ns=self.faults.clock_offset_ns or sync.offset_ns,
             synced=False if self.faults.force_unsynced else sync.synced,
+            calibration_valid=True,   # concept v7 §10: the simulated camera always holds its announced calibration
         )
 
     def run(self, until: Ns) -> int:

@@ -88,7 +88,7 @@ class Observation:
     spot: SpotObservation | None
     clock_offset_ns: int
     synced: bool
-    calibration_valid: bool = True   # OQ-18 option 1: false once the camera's pose check fails (moved camera)
+    calibration_valid: bool          # OQ-18 option 1, required without default (concept v7 §10)
     profile_id: str = "VLT-CAM-1"
     schema_version: int = SCHEMA_VERSION
     type: str = "Observation"
