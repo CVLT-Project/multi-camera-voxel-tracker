@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 7
+revision: 9
 created: 2026-12-05T10:03
-updated: 2026-12-08T13:10
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
+updated: 2026-12-09T14:20
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), CONTEXT.md, decisions/, test_tooling.md@7, deployment.md@2
 feature: VLT
 git: yes
 ---
@@ -17,6 +17,8 @@ _Sections 13–16 of the MANIFEST document structure plus the slice log. Written
 _Scope of this revision: the control team's share of S1. That is the shared package `src/common/` (§11.8: every `common/` module except `camera_model`, `galvo_model` and `trace_pin`), plus `common/geometry.py`, its unit and contract tests and the project file `src/pyproject.toml`. The rest of S1 (ControlNode, Replay, integration with `CameraNodeSim` and `GalvoNodeSim`) follows in later blocks of this file. The camera team's standalone copies under `Camera_Node/common/` (branch `vlt/camera-synthesis`, PR #27) were reviewed on 2026-12-05 and serve as a reference only. Modules that match the concept are taken over (`messages`, `sequence`, `sim_clock`). The rest are rebuilt against §11, see the review findings below._
 
 _Scope of revision 3: the camera team's code (S1 camera part, S2 and S4 on `SimFrameSource`, branch `vlt/camera-synthesis`) moved into `src/` on this shared package, and two interface additions to `common/` approved by the control team (`ClockStatus.boottime()`, `RtLoop.run_paced()`). See *Camera code on the shared package* in §13 and the slice block *S1/S2/S4 camera part* below._
+
+_Scope of revision 8: the control node core of S1 on branch `vlt/initial_control_node_implementation` (user, 2026-12-09): ValidityGate, Triangulator, Predictor, TargetBuilder, an interim ModeMachine, ControlNode, Replay, a lockstep driver for the node simulators, a stand-in GalvoNodeSim, and OQ-18 option 1 (`calibration_valid`). See *Control node core, S1* in §13 and the slice block below. EffectSupervisor, GalvoCalibration, RunScorer, ChainStats, SessionRecorder, the full ModeMachine and GalvoModel follow in later blocks._
 
 ## 13. Test Concept & TDD Contract
 
@@ -237,6 +239,77 @@ The automated camera scenario needs `numpy` + `opencv-python` like the other cam
 
 "The monitor sends nothing to the nodes" (§11) has no test; the server never calls `sendto`, which is checked by review in the slice log.
 
+### Control node core, S1 (revision 8)
+
+_Decided by the user on 2026-12-09: the galvo node is integrated through its message interface only (Target → 5020, GalvoStatus → 5030); the laser team's node (branch `Laser_Galvo_Node`, Rust, `SET x y power` over a Unix socket) does not speak it yet, which the user takes to the team. OQ-18 is implemented with option 1 for now, pending the team's decision. The camera team agreed that `CameraNodeSim` is driven in lockstep (D-28). The prediction limit is NF-VLT-35's 4 mm (compact setup, ADR-VLT-026), not the 8 mm of the old contract text; it is tested with injected detection noise, swinging and release reported separately (D-33)._
+
+**Design choices (stated, not silently picked — RULES §10.1)**
+
+| # | Point the concept leaves open | Choice for synthesis | Why |
+| --- | --- | --- | --- |
+| D-27 | OQ-18: how the control node learns that a camera's calibration is no longer valid | **Option 1** (user, 2026-12-09, pending the team): Observation gets a required bool `calibration_valid`; the camera node sets it false from the moment its pose check fails until a new calibration is announced. ValidityGate excludes such a frame with reason `calibration_invalid` in the same slot. Schema `camera-observation.schema.json` and `MessageCodec` updated; `CameraNodeSim` has the fault `invalid_calibration`. | F-VLT-12 "excluded within 1 s"; the cached CameraCalibration alone cannot be revoked (`src/camera/STATUS_AND_TEAM_SYNC.md` §2). Wire change → review of all three teams and a concept revision before the merge (§11.8). |
+| D-28 | Running three CameraNodeSims and the control node on one SimClock | **Revised 2026-12-09 (user): the camera team's simulator stays unchanged; they fix it themselves.** `sim/lockstep.py` `Lockstep` steps every participant (`next_time()`/`step(now)`) on one SimClock. The camera team's `CameraNodeSim` is driven, unchanged, for **one camera** by `sim/s1_world.CameraNodeSimDriver` (own SimClock set to the shared time, `run(until=now)` per frame). Three CameraNodeSims on one shared clock do not work yet: `test_three_camera_node_sims_on_one_clock` is an *expected failure* that reports an unexpected success once fixed. Tests that need two or three cameras use the control team's test double `tests/control/synthetic_cameras.py`. | `CameraNodeSim.run` blocks and advances the clock itself, so three of them run one after another. User decision: test one camera with their simulator for now. |
+| D-29 | Frame stamps of the camera source | `CameraNodeSim` (unchanged) stamps `t_sent_ns` 9.5 ms after the send time — the camera team's to fix. The control test double stamps causally: a frame sent at `now` was exposed 9.5 ms earlier (readout +6 ms, detected +9 ms). | Causal stamps are needed by the monitor's `timestamp_order` check and the control node's age check (T1 stages 1–2 of §11.2). |
+| D-30 | Detection noise and timestamp error | In the control test double only (`SyntheticFaults.pixel_noise_px`, `time_bias_ns`, seeded per camera); also `duplicate_every_n`, `corrupt_every_n`, another setup revision and `invalid_calibration` (OQ-18 option 1). `CameraNodeSim` is not changed. | A noise-free source proves nothing about F-VLT-4 / NF-VLT-35. |
+| D-31 | ControlNode links | `ControlNode(config, setup, clock, links: ControlLinks, log, monitor, session_id)` with `ControlLinks(observation, calibration, galvo)`: the two camera ports share one SequenceTracker (D-2); `galvo` binds `ports.galvo_status` and sends to the galvo node's `ports.target`. | §11 names one `cam_link`; D-1 needs two camera links. Interface addition → concept revision. |
+| D-32 | Interim ModeMachine (S1) | Same signature as §11 (`step(Facts) -> Decision`), reduced rule set until S4/S5: START → READY with valid setup and ≥ 2 cameras present; READY → TRACKING (`arm_epoch` + 1) when ≥ 2 cameras see the ball for 2 s and the kill switch is not pressed (**no galvo scan and no arming check yet**, S4); TRACKING normal / degraded; laser off while < 2 see the ball, SAFE after `ball_loss_grace_ms` or when < 2 cameras are present (F-VLT-11); kill switch → SAFE; SAFE → READY when the cause is gone (no latch yet, S5); `dry_run = laser_disabled` → laser never requested. | S1 needs a laser decision to build Targets; the full state machine is S5. The wiring stays when the full machine replaces it. |
+| D-33 | Prediction acceptance (A-1) in S1 | Replay of a held-then-released swing (130 mm, 3 s hold, 10 s), three cameras at 100 fps, pixel noise σ = 0.5 px, timestamp biases +0.4 / −0.3 / +0.2 ms. Error = predicted − true position at the placement time. **Accepted:** p99 ≤ 4 mm while swinging (from 0.5 s after release), at the loop's real horizons and at a fixed 45 ms horizon. **Reported, not gated:** the release window (first 0.5 s) and σ = 1 px. A release p99 > 4 mm is recorded as open for S2 (real detection noise), with the 2 mm reserve as fallback. | User decision 2026-12-09 on the suggestion "test against 4 mm p99 with injected noise, report swinging and release separately". |
+| D-34 | Kalman tuning | Per axis a 3-state (p, v, a) filter, white-jerk process noise q and measurement noise r; the 9-state filter of §11 with a diagonal process model is the same thing per axis. q and r are module constants chosen on the D-33 replay and stated in the slice log. | §11 fixes the model, not the tuning. |
+| D-35 | Stand-in GalvoNodeSim (laser-team module) | `sim/galvo_node_sim.py`: receives Targets on `ports.target`; accepts only matching setup, not expired, transport age ≤ `target_transport_max_age_ms`; applies the newest target with `t_place ≤ now`; 100 ms local timeout → laser off (`timeout`); first epoch of a new control session blocked; GalvoStatus on each newly applied target and at least every 50 ms. No TargetGuard/LaserPolicy (they do not exist yet). Marked as a stand-in until the laser team delivers. | NF-VLT-31 and S1 need a galvo peer; the spec's version runs the real TargetGuard, which the laser team has not written. |
+| D-36 | Replay source in S1 | `Replay(scenario, faults, config, …)` runs the same Lockstep with in-memory links (`sim/replay.MemoryLink`, `StateLink` interface, same codec and SequenceTracker) and returns a `ReplayReport` per slot (truth, fix, prediction, target, decision, gate result). Session recordings as a source follow with SessionRecorder (S7 part 2). | §11 Replay reads a Path; S1 has no recordings yet. No network, deterministic (NF-VLT-22). |
+| D-37 | Triangulator with two disagreeing cameras, or three that all disagree | No fix (counts as a gap): with two cameras nothing can outvote; with three, the pair that agrees best is used when it agrees within `plausibility_px` and the third camera is out by more; no such pair → no fix. Found while testing: a false ball moved along the epipolar line of a camera pair leaves that pair's residual small (30 px → ≈ 5 px), so with two cameras such a value failure is not detectable, and with three the best-agreeing pair (not "exactly one plausible pair") must win. | F-VLT-27: a value failure must not move the aim; k = 1 tolerance needs three cameras. |
+
+**Unit tests** — `src/tests/control/`, need `numpy` + `opencv-python` (CameraModel).
+
+| Module | Test | Input → expected | Requirement |
+| --- | --- | --- | --- |
+| `common/messages.py` | `test_calibration_valid_roundtrip_and_required` | Observation with `calibration_valid` false round-trips; missing field or non-bool → `Rejected('field')` | D-27, F-VLT-23 |
+| `control/validity_gate.py` | `test_accept_calibration` | valid → accepted; other setup, tampered `calibration_id`, reprojection > limit, other session than the camera's Observations → refused | F-VLT-24, F-VLT-44 |
+| | `test_unknown_calibration_discarded` | Observation before its calibration, with an unknown `calibration_id`, after a restart before the new calibration → excluded `calibration_unknown`, never kept for later | F-VLT-44 |
+| | `test_calibration_invalid_excluded` | `calibration_valid` false → excluded `calibration_invalid` in the same slot | D-27, F-VLT-12 |
+| | `test_age_future_skew_boundaries` | age 25 ms used, 25.001 ms excluded `too_old`; exposure 2 ms ahead used, 2.001 ms excluded `future`; skew 20 ms used, more → older one excluded `skew` | F-VLT-22 |
+| | `test_status_per_camera` | no observation → ABSENT; `synced` false → UNSYNCED; usable without/with ball → PRESENT_NO_BALL / PRESENT_BALL; other setup → ABSENT `setup_mismatch` | F-VLT-11, F-VLT-20, F-VLT-24 |
+| `control/triangulator.py` | `test_static_three_and_pairs` | exact projections of 5 points → error ≤ 0.5 mm with 3 cameras and with each pair | F-VLT-3 |
+| | `test_motion_compensation` | ball sampled 8 / 4 / 0 ms before t_fuse at 500 mm/s with the true velocity → ≤ 0.5 mm; with zero velocity → error > 1 mm | F-VLT-3 |
+| | `test_false_ball_outvoted` | one camera 30 px off → that camera excluded, error ≤ 1 mm | F-VLT-27 |
+| | `test_no_fix_cases` | < 2 cameras, two disagreeing by 30 px across their epipolar line, three all disagreeing, fused point outside the cube → None | F-VLT-27, D-37 |
+| `control/predictor.py` | `test_constant_acceleration_exact` | noise-free constant-acceleration track → prediction at +45 ms ≤ 0.2 mm | F-VLT-4, ADR-VLT-011 |
+| | `test_none_before_two_updates_and_reset` | 0 or 1 update → None; gap > 1 s → reset; `velocity()` zero when unknown | F-VLT-4 |
+| `control/target_builder.py` | `test_track_times_and_expiry` | t_place = slot + 5 ms; expiry = min(t_place + 10 + 2 ms, source + 45 ms), both branches; source too old → None | F-VLT-5, F-VLT-22, A-1 |
+| | `test_idle_and_static` | idle: laser off, cube centre, purpose IDLE, valid one period + g; seq increases and wraps; every Target encodes ≤ 1400 B | F-VLT-8, NF-VLT-27 |
+| `control/mode_machine.py` (interim) | `test_start_ready_tracking` | setup valid + 2 cameras → READY; ball seen by 2 for 2 s → TRACKING, epoch 1, laser allowed | D-32, F-VLT-35 |
+| | `test_degraded_and_ball_loss` | 2 of 3 see the ball → degraded, laser on; < 2 see it → laser off, back within 1 s without re-arming; after 1 s → SAFE; < 2 present → SAFE at once | F-VLT-11 |
+| | `test_kill_switch_and_dry_run` | GalvoStatus kill pressed → SAFE; `dry_run = laser_disabled` → laser never allowed, mode still TRACKING | F-VLT-30, F-VLT-33 |
+| `sim/galvo_node_sim.py` | `test_applies_at_t_place_and_never_expired` | target applied at its t_place; an expired or wrong-setup target is never applied | F-VLT-5, F-VLT-22 (stand-in) |
+| | `test_timeout_and_epoch_block` | no target for 100 ms → laser off `timeout`; first epoch of a new control session blocked, next epoch allowed; GalvoStatus at least every 50 ms | F-VLT-10, F-VLT-21, F-VLT-25 (stand-in) |
+| `control/control_node.py` | `test_target_every_slot_every_mode` | 50 slots, no cameras, then cameras: one Target per slot (IDLE before tracking), seq + 1 each | F-VLT-28, §11 ControlNode |
+| | `test_rejects_counted_and_slot_record` | duplicate, corrupt, wrong-setup Observations → counted by reason; `slot` payload has received/discarded/used, ball, prediction, mode, target_seq; mirror of every Target | F-VLT-23, F-VLT-38/39 (data) |
+
+**Integration tests**
+
+| Scenario | Path | Expected | Requirements |
+| --- | --- | --- | --- |
+| S1 end to end over UDP | 3 × control test double (lockstep) → loopback UDP 5010/5011 → ControlNode → UDP → GalvoNodeSim → GalvoStatus → ControlNode | READY then TRACKING after 2 s of ball; every slot a Target; targets applied by the galvo stand-in with the laser on; fused positions ≤ 10 mm from the truth with 3 cameras; slot times exactly on the 10 ms grid | F-VLT-3, F-VLT-5 (stand-in), S1 acceptance |
+| Faults end to end | same, one camera with duplicates + corrupt datagrams, one with `invalid_calibration` from 4 s | rejects counted, never used; the invalid camera excluded in the next slot, tracking continues degraded | F-VLT-23, D-27, F-VLT-11 |
+| Resting positions, any pair | Replay with the ball at rest at 4 positions, each camera pair and all three | ≤ 10 mm from the truth (noise σ = 0.5 px) | F-VLT-3 |
+| Prediction accuracy | Replay of D-33; plus a straight line at 400 mm/s and a circle (r 150 mm, 450 mm/s, 1350 mm/s² inside the NF-VLT-1 envelope) | swinging p99 ≤ 4 mm at real and 45 ms horizons, line and circle p99 ≤ 4 mm; release window and σ = 1 px reported | F-VLT-4, NF-VLT-35, A-1 |
+| Camera team's simulator, one camera | `CameraNodeSim` (unchanged, duplicates + corrupt datagrams) → UDP → ControlNode → stand-in GalvoNodeSim | frames received; duplicates and corrupt datagrams rejected and counted; camera 0 `present_ball`, 1 and 2 absent; no fix; mode stays START; one IDLE Target per slot | F-VLT-23, F-VLT-28, NF-VLT-31 |
+| Camera team's simulator, three cameras (expected failure) | 3 × `CameraNodeSim.run(until)` on one SimClock, then one control slot | ≥ 2 cameras usable — **fails today** (only camera 0), marked `expectedFailure` until the camera team's fix | known limitation, D-28 |
+| Determinism | the same Replay twice | identical decisions, targets and gate results | NF-VLT-22 |
+
+**Coverage (S1 control core)**
+
+| Requirement | Test(s) | Untested here — justification |
+| --- | --- | --- |
+| F-VLT-3 | triangulator, resting positions, end to end | reference data set (S4); 10-min grid deviation on the Pi (S8) |
+| F-VLT-4, NF-VLT-35 (prediction share), A-1 | prediction accuracy replay | real detection noise (S2) |
+| F-VLT-11, F-VLT-27 | gate, triangulator, interim mode tests | full reaction matrix with the real mode machine (S5) |
+| F-VLT-12 (exclusion), F-VLT-44 | gate tests, faults end to end | camera restart on the real setup (S4) |
+| F-VLT-22, F-VLT-23 | gate, target builder, control node tests | clock steps and sync loss replay (S5) |
+| NF-VLT-22, NF-VLT-31 (camera + galvo sims) | Replay determinism, end to end | galvo stand-in until the laser team's GalvoNodeSim |
+| F-VLT-6/7/13/16/26/31/42, F-VLT-32/39 | — | EffectSupervisor, RunScorer, GalvoCalibration, SessionRecorder, ChainStats: next blocks |
+
+
 ## Slice log
 
 <!-- One block per slice, in order. Written after the slice, never before. -->
@@ -339,6 +412,50 @@ The automated camera scenario needs `numpy` + `opencv-python` like the other cam
 - **Green:** `camera/sim_camera.py`: after rendering, the SimClock is advanced to the frame's readout (as on the sensor, the frame reaches the node when the readout is complete); the next frame's advance subtracts that lead, so the exposure cadence stays one frame period. The recorded-frame path is unchanged (its clock does not advance at all — the known replay hang, still open). `tests/monitor/test_camera_to_monitor.py` asserts no incident at all again.
 - **Tests:** 127 passed / 127 total — same runner (three runs). Live demo (three `--sim` cameras + `monitor_server`): no incident, 100 fps each.
 - **Commit:** see git log, `build(VLT): S7-1 SimFrameSource frame at its readout time — synthesized from 20-concept.v5.md@2`
+
+### S1 control core — ValidityGate, Triangulator, Predictor, TargetBuilder, interim modes, ControlNode, Replay
+
+- **Traces to:** F-VLT-3, F-VLT-4, F-VLT-5 (galvo stand-in), F-VLT-11 (interim), F-VLT-12 (exclusion), F-VLT-22, F-VLT-23, F-VLT-27, F-VLT-28, F-VLT-33 (laser dry run), F-VLT-35 (interim), F-VLT-44, NF-VLT-22, NF-VLT-31, NF-VLT-35 (prediction share), A-1 — each only in the part §13 *Control node core, S1* lists.
+- **Decisions by the user (2026-12-09):** integrate the galvo node through its message interface only; build the control node in steps on `vlt/initial_control_node_implementation`, S1 core first; OQ-18 option 1 for now (team discussion pending); CameraNodeSim driven in lockstep (camera team agreed); prediction tested against NF-VLT-35's 4 mm with injected noise, swinging gated, release reported; code written and tested in the cloud workspace and copied into the repository folder.
+- **Red:** `src/tests/control/` — `test_validity_gate.py` (6), `test_fusion.py` (6), `test_targets_and_modes.py` (5), `test_galvo_node_sim.py` (2), `test_control_node.py` (8). Code bugs found by the tests and fixed: the three-camera vote gave up when a false ball also left a second pair plausible (→ best-agreeing pair wins, D-37); the galvo stand-in re-applied a target after its expiry and did not block the epoch when its current target had already expired at the timeout. Test expectations corrected, not the code: uncompensated triangulation error at 500 mm/s is ≈ 1.4 mm (not > 2 mm); a 30 px two-camera disagreement along the epipolar line is invisible (the test now offsets across it); SAFE comes after *more than* 1 s of ball loss (102 slots, not 101); the first slot is already READY because both cameras' calibrations arrive before it.
+- **Green:** `common/messages.py` + `camera-observation.schema.json` (`calibration_valid`, D-27); `camera/camera_node.py` sets it (one line, camera-team module, OQ-18 option 1); `sim/camera_node_sim.py` (`next_time`/`step`/`flush`, causal stamps, `pixel_noise_px`, `time_bias_ns`, `invalid_calibration`; `run` kept, camera-team module, D-28 … D-30); new `control/validity_gate.py`, `control/triangulator.py`, `control/predictor.py`, `control/target_builder.py`, `control/mode_machine.py` (interim, D-32), `control/control_node.py` (step, monitor payloads `slot`/`status`/`event`/`health`, mirror of every Target, CLI with `--sim`), `sim/lockstep.py` (Lockstep, SlotDriver, MemoryNetwork), `sim/s1_world.py` (S1 world over UDP or memory; HeldScenario, StillScenario, PathScenario), `sim/replay.py` (Replay, ReplayReport), `sim/galvo_node_sim.py` (stand-in, D-35); `pyproject.toml`: package `control`, script `vlt-control`.
+- **Kalman tuning (D-34):** Q_JERK = 2·10⁶ mm²/s⁵, R_MM = 1.5 mm, chosen on the D-33 replay from a sweep of q 2·10⁵ … 5·10⁶ and r 0.7 … 3.
+- **Prediction results (D-33, p99, 10 s held-then-released 130 mm swing, three cameras at 100 fps, timestamp biases +0.4/−0.3/+0.2 ms):**
+
+  | Noise σ | Swinging, real horizons | Swinging, 45 ms | Release (first 0.5 s), real / 45 ms | Ball held still, 45 ms | Fix (perception) |
+  | --- | --- | --- | --- | --- | --- |
+  | 0.5 px (gated) | 1.39 mm | 2.21 mm | 1.90 / 3.69 mm | 3.95 mm | 1.66 mm |
+  | 1.0 px (reported) | 2.44 mm | 3.64 mm | 2.65 / 4.23 mm | 7.89 mm | 3.27 mm |
+
+  Seeds 2–4 and a 150 mm release give the same picture (release at 45 ms 3.3–4.5 mm). Straight line 400 mm/s: 1.10 mm; circle 450 mm/s: 1.77 mm. **Swinging passes the 4 mm share with margin at both noise levels. The release case at the 45 ms worst-case horizon sits at the limit (3.3–4.5 mm), as the concept's estimate said (≈ 4.2 mm); at the loop's real horizons (≈ 15–25 ms) it is 1.7–2.7 mm.** New finding: with the ball **held still**, noise alone gives 4 mm (σ 0.5 px) to 8 mm (σ 1 px) at the 45 ms horizon, because the filter's noisy velocity and acceleration are extrapolated. At real horizons it is smaller, but the real detection noise (S2) decides; levers: a larger R or a still-ball detector that freezes v and a. Open for S2 with the measured noise, together with A-1.
+- **Tests:** 154 passed / 154 total — `python3 -m unittest discover -s src -t src -p "test_*.py"` (cloud workspace, Linux, Python 3.13, numpy 2.5, opencv 5.0; ≈ 9.5 s). Three runs, green each time.
+- **Smoke run:** `monitor_server` and `python3 -m control.control_node --sim --seconds 6` (real time): the monitor received every Target mirror, `slot`, `status`, `health`, `diagnostics` and `event` of the control node, nothing rejected, no incident.
+- **Interface additions / drift to write into the concept** (concept v7, document first before the merge; message items need the review of all three teams, §11.8):
+  1. Observation `calibration_valid` (D-27, OQ-18 option 1 — or the option the team picks instead).
+  2. §11 ControlNode signature: `ControlLinks(observation, calibration, galvo)`, `session_id`, optional `NodeHealth` (D-31); ModeMachine `Facts.ball_state` and the interim rule set until S5 (D-32).
+  3. §11 CameraNodeSim: `next_time`/`step`/`flush`, `phase_ns`, causal stamps and the noise faults (D-28 … D-30).
+  4. New modules in the tree: `sim/lockstep.py`, `sim/s1_world.py`; §11 Replay signature (D-36); GalvoNodeSim stand-in (D-35).
+  5. Triangulator rule D-37 (best-agreeing pair; a two-camera value failure along the epipolar line is not detectable).
+- **Open, not changed here:** the laser team's galvo node does not speak Target/GalvoStatus (user takes it to the team); `GalvoModel` (laser team) not written — needed by the next block (EffectSupervisor, GalvoCalibration); the full ModeMachine (scan, arming check, latch) is S4/S5; the still-ball prediction finding and A-1 release case go to S2; `check_m4_camera.js` asserts against the camera schema file and may need its expected hash updated.
+- **Scripts / tools:** `test_tooling.md` rev 8 (runner covers `src/tests/control/`; control node `--sim` runner and Replay).
+- **Commit:** not yet — the files are copied into the repository folder; commit `build(VLT): S1 control core — synthesized from 20-concept.v6.md@2` after review.
+- **Minutes:** ≈ 90.
+
+### S1 control core — revision: camera team's simulator restored
+
+- **Decision by the user (2026-12-09 12:53):** the camera team fixes their simulator themselves; revert the changes to `sim/camera_node_sim.py`; for now it is fine to test one camera with it; the tests show that it does not run several cameras yet; `--sim` still has something to show.
+- **Changes:** `src/sim/camera_node_sim.py` back to `main` byte for byte (no `step`, no noise, no `invalid_calibration`); `sim/s1_world.py`: camera factories — `CameraNodeSimDriver` / `camera_node_sim_factory` (default, one camera) and a factory hook; `build_world(..., cameras=(0,), camera_factory=...)`; `sim/replay.py`: `Replay(config, setup, scenario, camera_factory, cameras, start_before_ns)`; new `tests/control/synthetic_cameras.py` (control team test double, tests only); `tests/control/test_control_node.py` reorganised: `CameraNodeSimTest` (one camera over UDP with their faults; three on one clock as `expectedFailure`), multi-camera tests on the test double; `control_node --sim` runs one CameraNodeSim and says why it stays in START. D-28 … D-30 revised above.
+- **Tests:** 156 run, OK with 1 expected failure (`test_three_camera_node_sims_on_one_clock`: usable cameras [0]) — `python3 -m unittest discover -s src -t src -p "test_*.py"`, ≈ 9 s.
+- **D-33 with the test double (same noise model, new random stream):** swinging p99 1.46 mm (real horizons) / 2.35 mm (45 ms); release 1.69 / 3.48 mm; line 1.05 mm; circle 1.66 mm — same picture as the table above.
+- **Smoke run:** `control_node --sim --fast --seconds 5`: 500 Targets, 500 observations from camera 0, mode START, nothing rejected, galvo stand-in applied 499 targets.
+- **Concept v7 list, item 3, now reads:** no change to CameraNodeSim; the S1 world's camera factory and `CameraNodeSimDriver` instead. Note for the camera team: one clock per simulator, set to the shared time before each `run(until=now)`, is enough to step several of them in lockstep — the change on their side may be small.
+### S1 control core — `calibration_valid` required (concept v7)
+
+- **Traces to:** F-VLT-12, F-VLT-23, D-27 (OQ-18 option 1, resolved in v7).
+- **Decision by the sponsor (2026-12-09):** `calibration_valid` is required without default (concept v7 §10); the user had both changes made at once, the one line in the camera team's simulator included.
+- **Changes:** `common/messages.py`: `Observation.calibration_valid` loses its default `True`; `sim/camera_node_sim.py` (camera-team module): sets `calibration_valid=True` (the simulated camera always holds its announced calibration); tests that build Observations by hand set it (`tests/camera/test_camera_contracts.py`, `tests/camera/test_camera_node_e2e.py`, `tests/control/helpers.py`). `camera/camera_node.py` already sets it per the §10 rule.
+- **Tests:** 156 run, OK with 1 expected failure — `python3 -m unittest discover -s src -t src -p "test_*.py"`.
+- **Commit:** `build(VLT): S1 calibration_valid required — synthesized from 20-concept.v7.md@2`.
 
 ## 14. Synthesis Gap Analysis
 

@@ -389,7 +389,7 @@ class CameraNodeE2ETests(unittest.TestCase):
                     calibration_id=sc2.calibrations[cid].calibration_id, t_exposure_ns=t_ns, t_ball_sample_ns=t_ns,
                     t_spot_sample_ns=None, t_readout_ns=t_ns + 6_000_000, t_detected_ns=t_ns + 8_000_000,
                     t_sent_ns=t_ns + 9_000_000, exposure_us=1000, analogue_gain=2.0,
-                    ball=BallObservation(u, v, 15.0), spot=None, clock_offset_ns=0, synced=True,
+                    ball=BallObservation(u, v, 15.0), spot=None, clock_offset_ns=0, synced=True, calibration_valid=True,
                 ))
         est_clean = estimate_camera_time_offset(2, obs_by_cam, sc2.calibrations)
         self.assertTrue(est_clean.passed)

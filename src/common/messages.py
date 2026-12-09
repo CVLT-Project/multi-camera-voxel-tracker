@@ -88,6 +88,7 @@ class Observation:
     spot: SpotObservation | None
     clock_offset_ns: int
     synced: bool
+    calibration_valid: bool          # OQ-18 option 1, required without default (concept v7 §10)
     profile_id: str = "VLT-CAM-1"
     schema_version: int = SCHEMA_VERSION
     type: str = "Observation"
@@ -247,6 +248,7 @@ class MessageCodec:
                 },
                 "clock_offset_ns": _encode_int64(msg.clock_offset_ns),
                 "synced": bool(msg.synced),
+                "calibration_valid": bool(msg.calibration_valid),
             }
             limit = MAX_LOOP_DATAGRAM_BYTES
         elif isinstance(msg, CameraCalibration):
@@ -383,6 +385,7 @@ class MessageCodec:
             "t_exposure_ns", "t_ball_sample_ns", "t_spot_sample_ns",
             "t_readout_ns", "t_detected_ns", "t_sent_ns",
             "exposure_us", "analogue_gain", "ball", "spot", "clock_offset_ns", "synced",
+            "calibration_valid",
         }
         if set(obj.keys()) != req:
             return Rejected("field")
@@ -416,7 +419,7 @@ class MessageCodec:
             return Rejected("field")
         if not _is_finite_number(gain) or float(gain) < 1.0 or float(gain) > 8.0:
             return Rejected("field")
-        if not isinstance(obj["synced"], bool):
+        if not isinstance(obj["synced"], bool) or not isinstance(obj["calibration_valid"], bool):
             return Rejected("field")
 
         raw_ball = obj["ball"]
@@ -477,6 +480,7 @@ class MessageCodec:
             spot=spot,
             clock_offset_ns=clk_off,
             synced=obj["synced"],
+            calibration_valid=obj["calibration_valid"],
         )
 
     def _decode_calibration(self, obj: dict[str, Any]) -> CameraCalibration | Rejected:

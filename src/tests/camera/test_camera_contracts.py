@@ -24,7 +24,7 @@ class CameraSenderContractTests(unittest.TestCase):
             t_spot_sample_ns=1795432800123288039, t_readout_ns=1795432800126856789,
             t_detected_ns=1795432800130606789, t_sent_ns=1795432800130766789, exposure_us=800, analogue_gain=2.0,
             ball=BallObservation(312.4, 228.9, 15.6), spot=SpotObservation(314.1, 226.5),
-            clock_offset_ns=-41250, synced=True,
+            clock_offset_ns=-41250, synced=True, calibration_valid=True,
         )
         fields.update(kw)
         return Observation(**fields)
