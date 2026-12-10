@@ -170,3 +170,5 @@ register: —
 ## Notes (human)
 
 <!-- Off limits for all skills. The human corrects, adds and comments here. Copied verbatim on every rewrite. -->
+
+- **README rule (2026-12-10):** the top-level `README.md` is the user documentation (setup, tests, quick start, how to start each program, deployment). Any change to a program, entry point, option, setting, setup step, test command or deploy script a person uses updates `README.md` in the same commit, and every command it names must run. Day-to-day commands only; the full reference stays in `test_tooling.md` and `deployment.md`, which it links to. The gap analysis checks it.

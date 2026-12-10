@@ -1,8 +1,9 @@
 # VLT Camera Node (`src/camera/`) — Usage & Setup Guide
 
-Camera Node (`camera0`, `camera1`, `camera2`) for the accepted **`400 mm` compact cube** setup (`ADR-VLT-026`, `20-concept.v3.md`). It runs on the control team's shared package `src/common/` (§11.8 ownership); the camera team owns `camera/`, `common/camera_model.py`, `sim/scenario.py`, `sim/camera_node_sim.py` and the camera tools.
+Camera Node (`camera0`, `camera1`, `camera2`) for the accepted **`400 mm` compact cube** setup (`ADR-VLT-026`, `20-concept.v3.md`; current concept: the highest `planning/build/VLT/20-concept.v<N>.md`). It runs on the control team's shared package `src/common/` (§11.8 ownership); the camera team owns `camera/`, `common/camera_model.py`, `sim/scenario.py`, `sim/camera_node_sim.py` and the camera tools.
 
 > For current progress, `OQ-18` (moved-camera revocation), `A-9` (camera second mark), and cross-team sync items, see [`STATUS_AND_TEAM_SYNC.md`](STATUS_AND_TEAM_SYNC.md).
+> Setup, running the tests and the other programs (control node, monitor): see the top-level [`README.md`](../../README.md).
 
 ---
 
