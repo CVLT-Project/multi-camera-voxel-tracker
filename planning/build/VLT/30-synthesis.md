@@ -2,9 +2,9 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 22
+revision: 23
 created: 2026-12-05T10:03
-updated: 2026-12-10T12:30
+updated: 2026-12-10T13:00
 input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), VLT/20-concept.v9.md@2 (version 0.9), VLT/20-concept.v10.md@1 (version 0.10), CONTEXT.md, decisions/, test_tooling.md@11, deployment.md@2
 feature: VLT
 git: yes
@@ -692,6 +692,13 @@ _Decided by the user on 2026-12-09: PR #34 merged; S7 part 2 on branch `vlt/moni
 - **Red → green:** `test_chain_and_recording.py::test_stages_add_up_to_end_to_end` (10 + 26 + 1 = 37 ms, shares sum to 1), `::test_frame_wait` (first frame, consecutive, superseded, camera restart), `::test_windows_runs_and_deadline` (exposure → applied 35 ms passed in v9, now 46 ms > 45 ms); laptop and cross-node tests adjusted (the first frame of a camera has no `end_to_end`).
 - **Numbers (sim world):** end to end p50 / p99 31.7 / 31.7 ms over the whole chain (was the visible part only).
 - **Tests:** 261 run, OK with 1 expected failure (≈ 70 s), `python3 -m unittest discover -s src -t src -p "test_*.py"`.
+
+### Monitor demo with rendered images (test tooling)
+
+- **Why:** the demo's test-double cameras sent a 1 × 1 grey placeholder, so the dashboard showed no scene; the camera team's `--sim` cameras (S7 part 1) showed the markers and the ball.
+- **Built:** `SyntheticCamera.render` (optional: exposure time → 640 × 480 RGB frame; unset = placeholder, the tests are unchanged); `tools/monitor_demo.py` plugs in the camera team's `SimFrameSource` (markers, ball; its own spot off) and draws the simulated galvo's spot; `--no-render` keeps the placeholder. No product code changed.
+- **Checked by hand:** `monitor_server` + `tools.monitor_demo --seconds 4 --misaim 1.5`: rendered images on all three cameras (≈ 9.6 kB base64 each, limit 40 kB), alarm → safe as before. README and `test_tooling.md` updated.
+- **Tests:** 261 run, OK with 1 expected failure.
 
 ## 14. Synthesis Gap Analysis
 
