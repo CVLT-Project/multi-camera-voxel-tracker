@@ -1,5 +1,6 @@
 # Rust / Cargo build artifacts
 /target/
+examples/**/target/
 **/*.rs.bk
 
 # Cargo.lock is intentionally NOT ignored: this is an application, and a pinned
