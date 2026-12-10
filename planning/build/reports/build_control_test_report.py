@@ -165,8 +165,9 @@ IMPORTANT = [
      "the file. Pass: 900 slots, 0 differing decisions or Targets."),
     ("test_chain_and_recording.ChainInTheWorldTest.test_world_chain_statistics",
      "Latency statistics of the chain (F-VLT-39)",
-     "Whole node, 3 cameras, 2 s. Pass: mean stage latencies add up to end-to-end within 1 ms, "
-     "placement lead 5 ms ± 0.6 ms, no deadline miss."),
+     "Whole node, 3 cameras, 2 s. End to end is the whole T1 chain: wait for the frame + exposure → "
+     "applied + 1 ms mirror settling. Pass: mean stage latencies add up to end-to-end within 1 ms, "
+     "frame wait ≤ 13 ms, placement lead 5 ms ± 0.6 ms, no deadline miss (45 ms)."),
 ]
 
 # --------------------------------------------------------------------------- all tests, in a few words
@@ -174,8 +175,9 @@ IMPORTANT = [
 SHORT = {
     "test_chain_and_recording.ChainInTheWorldTest.test_world_chain_statistics": "chain latency in the running node",
     "test_chain_and_recording.ChainStatsTest.test_delay_in_one_stage_shows_only_there": "a delay shows only in its stage",
+    "test_chain_and_recording.ChainStatsTest.test_frame_wait": "wait for the frame from the frame interval",
     "test_chain_and_recording.ChainStatsTest.test_same_frame_counted_once_and_unapplied": "same frame counted once; unapplied Target",
-    "test_chain_and_recording.ChainStatsTest.test_stages_add_up_to_end_to_end": "stage latencies add up to end-to-end",
+    "test_chain_and_recording.ChainStatsTest.test_stages_add_up_to_end_to_end": "stages add up to the whole-chain end-to-end",
     "test_chain_and_recording.ChainStatsTest.test_windows_runs_and_deadline": "1 s / run / session windows, deadline miss",
     "test_chain_and_recording.RecordingTest.test_record_and_replay_gives_the_same_decisions": "record and replay: same decisions",
     "test_chain_and_recording.RecordingTest.test_writer_process_never_blocks_and_limit": "recorder stops at its size limit",
