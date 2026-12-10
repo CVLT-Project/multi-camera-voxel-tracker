@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 79
+revision: 80
 created: 2026-11-02T15:27
-updated: 2026-12-09T22:45
+updated: 2026-12-10T12:00
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -29,14 +29,14 @@ register: —
 
 | Code | Title | Path | Field of application | Concept version | Status |
 | --- | --- | --- | --- | --- | --- |
-| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.6 | in_progress |
+| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.10 | in_progress |
 
 ## Feature VLT — Voxel Camera with Laser Tracking
 
 | Stage | Skill | File | Status | Current revision | Started | Finished | Minutes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
-| 2 | concept | VLT/20-concept.v9.md (v8: VLT/20-concept.v8.md@4, v7: VLT/20-concept.v7.md@2, v6: VLT/20-concept.v6.md@2, v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
+| 2 | concept | VLT/20-concept.v10.md (v9: VLT/20-concept.v9.md@2, v8: VLT/20-concept.v8.md@4, v7: VLT/20-concept.v7.md@2, v6: VLT/20-concept.v6.md@2, v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
 | 3 | synthesis | VLT/30-synthesis.md | in_progress | 15 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
@@ -150,6 +150,7 @@ register: —
 | 2026-12-09 21:40 | VLT | Director | user decision | PR #35 opened (`vlt/monitor-part2` → main) on the user's request. S7-2: the user takes the recommendation — reword the F-VLT-38 acceptance (the faulty camera shows the largest offset), no leave-one-out check. The dates of the S7 part 2 rows were written as 2026-12-10 by mistake; corrected to the commit times. |
 | 2026-12-09 22:30 | VLT | concept | redo (draft) | concept v9 (version 0.9, rev 1, `status: in_progress`) drafted from v8@4: F-VLT-38 acceptance reworded (S7-2); T1 stages as the nodes measure them, `to_galvo` 5 ms (S7-3); MonitorServer rules of part 2; new modules `monitor/overlay.py`, `monitor/chain.py`; the cross-node checks with limits; ChainStats signatures; S7 acceptance without hardware; R-2 PC data. No message, port, key or budget change. Waiting for the sponsor's acceptance. |
 | 2026-12-09 22:45 | VLT | concept | accepted | the sponsor accepted v9 (chat): `VLT/20-concept.v9.md` rev 2, status done, current concept version 0.9 — monitor part 2 written in; S7 part 2 code on PR #35 now matches the concept. Still open from the control node: D-42 keys (F-VLT-7 thresholds), D-50 scan-failure counter text vs F-VLT-13. |
+| 2026-12-10 12:00 | VLT | concept | accepted | the sponsor accepted v10 (chat): `VLT/20-concept.v10.md` rev 1, status done, current concept version 0.10 — the chain statistics' `end_to_end` covers the whole T1 chain: new stages `frame_wait` (measured interval to the previous frame of the same camera, 13 ms) and `mirror_settle` (1 ms from the budget), compared with the unchanged 45 ms; v9 compared exposure → applied with 45 ms and hid up to 14 ms. New per-update check `frame_wait` > 13 ms. Code follows on branch `vlt/chain-frame-wait` (from main). |
 
 ## Open items for the Director
 
