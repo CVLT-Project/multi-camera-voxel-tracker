@@ -4,7 +4,7 @@ S7 part 1 (D-25): the checks that need only one camera node's mirrored Observati
 times against the T1 budgets of §11.2, timestamp order, time going backwards, clock offset and
 frame rate. S7 part 2 (D-68, D-69): the checks across nodes — sent vs received (camera → control,
 control → galvo), Targets rejected, never applied or applied after their expiry, the chain stages of
-every position update against §11.2 and end to end against 45 ms, timestamps out of order across
+every position update against §11.2 and the whole chain end to end against 45 ms (v10), timestamps out of order across
 nodes, the galvo's clock offset, Target and GalvoStatus rates, the physical plausibility of the ball
 track, the laser on without a request, and the aiming-error alarm recomputed from the control
 node's own reports. Incidents only notify; the monitor never acts on the system (NF-VLT-6,
@@ -23,9 +23,11 @@ from common.messages import GalvoStatus, MonitorMessage, Observation, Target
 from common.types import Ns
 
 # §11.2 T1: stage 1 readout part (mid-exposure → readout complete) and stage 2 camera action WCET;
-# the chain stages the laptop sees per update (D-53 budgets) and the end-to-end deadline (NF-VLT-18).
-WCET_MS: dict[str, dict[str, float]] = {"T1": {"camera_input": 6.0, "camera_action": 4.0, "to_control": 12.0,
-                                               "control_action": 1.0, "to_galvo": 5.0, "end_to_end": 45.0}}
+# the chain stages the laptop sees per update (D-53 budgets, v10 frame wait and mirror settling) and
+# the end-to-end deadline of the whole chain (NF-VLT-18).
+WCET_MS: dict[str, dict[str, float]] = {"T1": {"frame_wait": 13.0, "camera_input": 6.0, "camera_action": 4.0,
+                                               "to_control": 12.0, "control_action": 1.0, "to_galvo": 5.0,
+                                               "mirror_settle": 1.0, "end_to_end": 45.0}}
 MIN_FRAME_RATE = 80                     # F-VLT-43
 MIN_GALVO_STATUS_RATE = 20              # F-VLT-25: GalvoStatus at least every 50 ms
 TARGET_RATE_SHARE = 0.95                # D-68: Targets per second ≥ 95 % of the fusion rate
@@ -234,11 +236,12 @@ class PlausibilityChecker:
     def chain_entry(self, rec: dict[str, float], t_applied: Ns, target_seq: int) -> list[Incident]:
         """One completed position update of ChainStats: the control and galvo stages against §11.2 T1."""
         out = []
-        for stage in ("to_control", "control_action", "to_galvo", "end_to_end"):
+        node = {"frame_wait": "camera", "to_galvo": "galvo"}
+        for stage in ("frame_wait", "to_control", "control_action", "to_galvo", "end_to_end"):
             limit = self._wcet["T1"][stage]
             if stage in rec and rec[stage] > limit:
                 out.append(Incident(t_applied, "deadline" if stage == "end_to_end" else stage, "T1", stage,
-                                    "galvo" if stage == "to_galvo" else "control", (target_seq,), rec[stage], limit))
+                                    node.get(stage, "control"), (target_seq,), rec[stage], limit))
         return out
 
     def tick(self, t_now: int, incomplete: set[str]) -> list[Incident]:

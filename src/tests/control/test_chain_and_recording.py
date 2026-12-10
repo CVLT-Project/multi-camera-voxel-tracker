@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from common.messages import GalvoStatus, MessageCodec, Observation, Target
-from control.chain_stats import ChainStats
+from control.chain_stats import STAGES, ChainStats
 from control.session_recorder import SessionRecorder, read_records
 from sim.lockstep import Lockstep
 from sim.replay import replay_recording
@@ -44,16 +44,42 @@ class ChainStatsTest(unittest.TestCase):
         c.applied(status(i, t_rx + 6 * MS))
 
     def test_stages_add_up_to_end_to_end(self) -> None:
+        """v10: end to end = frame wait + exposure → applied (26 ms) + mirror settling, the whole T1 chain."""
         c = ChainStats()
         self.update(c, 1, T0_NS)
+        self.update(c, 2, T0_NS + 10 * MS)
         s = c.snapshot("session")["stages"]
-        self.assertEqual(s["end_to_end"]["mean"], 26.0)                         # exposure → applied
-        chain = sum(s[k]["mean"] for k in ("camera_input", "camera_action", "to_control", "control_action", "to_galvo"))
-        self.assertAlmostEqual(chain, 26.0, places=6)
-        self.assertEqual((s["camera_input"]["mean"], s["camera_action"]["mean"], s["to_control"]["mean"],
-                          s["control_action"]["mean"], s["to_galvo"]["mean"]), (6.0, 4.0, 10.0, 1.0, 5.0))
+        self.assertEqual(s["end_to_end"]["count"], 1)                           # the first frame has no wait
+        self.assertEqual(s["end_to_end"]["mean"], 37.0)                         # 10 + 26 + 1
+        chain = sum(s[k]["mean"] for k in STAGES if k != "frame_wait") + s["frame_wait"]["mean"]
+        self.assertAlmostEqual(chain, 37.0, places=6)
+        self.assertEqual((s["frame_wait"]["mean"], s["camera_input"]["mean"], s["camera_action"]["mean"],
+                          s["to_control"]["mean"], s["control_action"]["mean"], s["to_galvo"]["mean"],
+                          s["mirror_settle"]["mean"]), (10.0, 6.0, 4.0, 10.0, 1.0, 5.0, 1.0))
         self.assertEqual(s["camera1/to_control"]["mean"], 8.0)                  # per camera
-        self.assertAlmostEqual(sum(c.snapshot("session")["shares"].values()), 1.0, places=3)
+        self.assertEqual(s["camera1/frame_wait"]["mean"], 10.0)
+        snap = c.snapshot("session")
+        self.assertAlmostEqual(sum(snap["shares"][k] for k in STAGES), 1.0, places=3)
+
+    def test_frame_wait(self) -> None:
+        """v10: interval to the camera's last counted frame, divided by the sequence step; none on a new session."""
+        c = ChainStats()
+
+        def one(seq: int, t_exp: int, session: str | None = None) -> dict:
+            o = obs(0, seq, t_exp)
+            if session is not None:
+                o = dataclasses.replace(o, session_id=session)
+            c.add({0: o}, {0: t_exp + 20 * MS}, 0, target(seq, t_exp + 21 * MS))
+            return c.applied(status(seq, t_exp + 26 * MS))
+
+        self.assertNotIn("frame_wait", one(10, T0_NS))                         # first frame
+        self.assertAlmostEqual(one(11, T0_NS + 11 * MS)["frame_wait"], 11.0)    # consecutive: exact
+        self.assertAlmostEqual(one(14, T0_NS + 41 * MS)["frame_wait"], 10.0)    # two superseded: their mean
+        r = one(1, T0_NS + 60 * MS, session="e" * 32)                           # camera restarted
+        self.assertNotIn("frame_wait", r)
+        self.assertNotIn("end_to_end", r)
+        self.assertIn("to_galvo", r)                                            # the other stages stay
+        self.assertAlmostEqual(one(2, T0_NS + 70 * MS, session="e" * 32)["end_to_end"], 10 + 26 + 1, places=3)
 
     def test_same_frame_counted_once_and_unapplied(self) -> None:
         c = ChainStats()
@@ -75,7 +101,7 @@ class ChainStatsTest(unittest.TestCase):
         sa, sb = a.snapshot("session")["stages"], b.snapshot("session")["stages"]
         self.assertAlmostEqual(sb["camera_action"]["mean"] - sa["camera_action"]["mean"], 5.0)
         self.assertAlmostEqual(sb["to_control"]["mean"] - sa["to_control"]["mean"], -5.0)   # rx time fixed here
-        for k in ("camera_input", "control_action", "to_galvo"):
+        for k in ("frame_wait", "camera_input", "control_action", "to_galvo", "mirror_settle"):
             self.assertEqual(sa[k]["mean"], sb[k]["mean"], k)
 
     def test_windows_runs_and_deadline(self) -> None:
@@ -85,9 +111,10 @@ class ChainStatsTest(unittest.TestCase):
         self.assertEqual(c.snapshot("1s")["stages"]["end_to_end"]["count"], 101)
         c.start_run()
         self.assertEqual(c.snapshot("run")["stages"], {})
-        o = {0: obs(0, 999, T0_NS + 4000 * MS), 1: obs(1, 999, T0_NS + 4000 * MS)}
-        c.add(o, {0: T0_NS + 4040 * MS, 1: T0_NS + 4040 * MS}, 0, target(999, T0_NS + 4041 * MS))
-        c.applied(status(999, T0_NS + 4046 * MS))                              # 46 ms > 45 ms
+        t = T0_NS + 3000 * MS                                                   # next frame, 10 ms after seq 299
+        o = {0: obs(0, 300, t), 1: obs(1, 300, t)}
+        c.add(o, {0: t + 30 * MS, 1: t + 30 * MS}, 0, target(300, t + 31 * MS))
+        c.applied(status(300, t + 35 * MS))           # exposure → applied 35 ms: passed before v10; 10 + 35 + 1 = 46
         self.assertEqual((c.snapshot("run")["deadline_misses"], c.snapshot("session")["deadline_misses"]), (1, 1))
         self.assertEqual(c.snapshot("session")["histogram"]["counts"][46], 1)
 
@@ -104,12 +131,13 @@ class ChainInTheWorldTest(unittest.TestCase):
         snap = w.control.chain.snapshot("session")
         st = snap["stages"]
         self.assertGreater(st["end_to_end"]["count"], 300)
-        chain = sum(st[k]["mean"] for k in ("camera_input", "camera_action", "to_control", "control_action", "to_galvo"))
+        chain = sum(st[k]["mean"] for k in STAGES)
         self.assertAlmostEqual(chain, st["end_to_end"]["mean"], delta=1.0)     # F-VLT-39 acceptance
+        self.assertLessEqual(st["frame_wait"]["max"], 13.0)                    # ≥ 80 fps, T1 row 1
         self.assertAlmostEqual(st["to_galvo"]["mean"], 5.0, delta=0.6)          # placement lead
         self.assertEqual(snap["deadline_misses"], 0)
         print(f"\n  block 6 world chain: end-to-end p50 {st['end_to_end']['p50']:.1f} ms, "
-              f"p99 {st['end_to_end']['p99']:.1f} ms (visible part, sim)")
+              f"p99 {st['end_to_end']['p99']:.1f} ms (whole T1 chain, sim)")
 
 
 class RecordingTest(unittest.TestCase):

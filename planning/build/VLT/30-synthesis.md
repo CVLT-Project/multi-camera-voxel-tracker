@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 21
+revision: 22
 created: 2026-12-05T10:03
-updated: 2026-12-09T20:49
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), CONTEXT.md, decisions/, test_tooling.md@11, deployment.md@2
+updated: 2026-12-10T12:30
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), VLT/20-concept.v9.md@2 (version 0.9), VLT/20-concept.v10.md@1 (version 0.10), CONTEXT.md, decisions/, test_tooling.md@11, deployment.md@2
 feature: VLT
 git: yes
 ---
@@ -413,6 +413,7 @@ _Decided by the user on 2026-12-09: PR #34 merged; S7 part 2 on branch `vlt/moni
 | D-70 | Counting incidents | The view carries `incident_counts` per check since the server start (the list keeps the newest 200); the dashboard shows them above the incident list; each incident row shows transaction and stage, and position-update incidents a second line with the stage times. | The part-1 question "grouping repeated incidents": counts per check, the list unchanged. |
 | D-53 (revised) | `to_galvo` budget | 5 ms instead of 4 ms (`ChainStats.BUDGET_MS`, `WCET_MS`): the galvo waits until t_place = fusion step + placement lead, so `control_action` + `to_galvo` = 5 ms by design and the wait absorbs whatever the control action leaves of its 1 ms (§11.2 T1 stages 5–7 = 1 + 1 + 3 ms). **Finding S7-3:** with 4 ms every update of the healthy world exceeded it (4.5 ms) and the dashboard showed the stage red. | Found by the cross-node check on the world. |
 | D-71 | How S7 is accepted without hardware | On the simulated world (three test-double cameras, control node, galvo stand-in) with **real** MonitorLinks (sender processes, UDP): (1) decisions per slot (mode, mirror command, laser, epoch) identical with no MonitorLink, laptop listening, unplugged (closed port) and stalled (socket never read); the wall time of the control step is measured, not asserted (PC numbers; the hardware measurement is S8, R-2); (2) traffic of all five nodes counted on a UDP socket in real time, each image counted at the 40 kB base64 maximum of a real camera image, ≤ 20 Mbit/s; (3) both dry runs shown on the monitor; (4) "recorded session replays to the same decisions" was accepted with SessionRecorder (block 6). A demo tool (`tools.monitor_demo`, test tooling) runs the same world in real time for the browser check by hand. | The S7 slice row of §11; the laptop-absent timing on the target and the 10-min traffic run belong to S8. |
+| D-72 | Whole T1 chain in the chain statistics (concept v10) | New stages `frame_wait` (budget 13 ms) and `mirror_settle` (1 ms, constant from the budget); `end_to_end` = `frame_wait` + (t_applied − t_exposure) + `mirror_settle` against 45 ms. `frame_wait` = (t_exp(n) − t_exp(m)) / (n − m) from the last frame counted per camera (`ChainStats._last`: session, seq, exposure), because the control node drains only the newest frame per camera; none on the first frame, a new camera session or a sequence number that did not grow, and then no `end_to_end` (the other stages stay). PlausibilityChecker: `frame_wait` > 13 ms → T1 incident at node `camera`. Dashboard stage order extended. | User decision 2026-12-10: keep 45 ms, extend the measured chain; v9 hid up to 14 ms. |
 | D-62 | Control `status.latch` | The §11.1 object `{cause, t_ns}`: `ModeMachine.latch` is set when the latch is set (cause = the fault or alarm, `t_ns` = the slot) and cleared with it. The code sent the string `"latched"`. | Drift in the code, fixed towards the concept (no concept change). |
 
 **Unit and integration tests**
@@ -683,6 +684,14 @@ _Decided by the user on 2026-12-09: PR #34 merged; S7 part 2 on branch `vlt/moni
 - **Traffic (5 s real time, all five nodes):** 8.9 Mbit/s with images at their 40 kB worst case (images 4.9, Observation 1.8, slot 0.85, Target 0.43, GalvoStatus 0.32, target_record 0.33, status 0.18 Mbit/s) — within 20 Mbit/s (NF-VLT-8). The 10-min run on the demo switch is S8.
 - **Over real UDP (by hand, 2026-12-09):** `monitor_server` + `tools.monitor_demo --seconds 4 --misaim 1.5`: all five nodes live; alarm → latched → safe in the events, latch cause `aiming_error` in the top bar data, the run aborted and scored, overlays matched by frame, 692 updates in the chain statistics, no incident, nothing rejected; `GET /` 200. **The look in a browser is still to be checked by the user** (no browser on the build machine).
 - **Tests:** 260 run, OK with 1 expected failure (≈ 65 s).
+
+### v10 — whole T1 chain in the chain statistics
+
+- **Traces to:** F-VLT-39, NF-VLT-18, NF-VLT-33 (concept v10, D-72).
+- **Built:** `control/chain_stats.py` (`frame_wait`, `mirror_settle`, `end_to_end` over the whole chain), `monitor/plausibility.py` (`frame_wait` check, budgets), `monitor/dashboard/index.html` (stage order). `monitor/chain.py` unchanged: the laptop runs the same ChainStats.
+- **Red → green:** `test_chain_and_recording.py::test_stages_add_up_to_end_to_end` (10 + 26 + 1 = 37 ms, shares sum to 1), `::test_frame_wait` (first frame, consecutive, superseded, camera restart), `::test_windows_runs_and_deadline` (exposure → applied 35 ms passed in v9, now 46 ms > 45 ms); laptop and cross-node tests adjusted (the first frame of a camera has no `end_to_end`).
+- **Numbers (sim world):** end to end p50 / p99 31.7 / 31.7 ms over the whole chain (was the visible part only).
+- **Tests:** 261 run, OK with 1 expected failure (≈ 70 s), `python3 -m unittest discover -s src -t src -p "test_*.py"`.
 
 ## 14. Synthesis Gap Analysis
 
