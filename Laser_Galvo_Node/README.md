@@ -21,6 +21,47 @@ Single binary (`laser-node`), three threads (ALSA, the laser clock, the socket l
 which is the one part that can be wrong without showing up on a multimeter, and the laser edge schedule,
 which is the one part that can be wrong without showing up on a scope either.
 
+## galvo-node (M3 facade)
+
+The Cargo workspace now has two binaries:
+
+* `laser-node`: the original ALSA/GPIO actuator and socket control path.
+* `galvo-node`: the M3 safety facade. It accepts JSON `Target` messages over UDP, applies
+  `GalvoModel` cube clamping, target-age safety, kill-switch state, actuator metrics, monitor counters,
+  and replies with JSON `GalvoStatus`.
+
+Quick commands:
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release --workspace
+
+# local sim loopback
+./scripts/test-galvo-loopback.sh
+
+# local periodic GalvoStatus test
+./scripts/test-galvo-periodic.sh
+
+# manual PC control/status GUI
+python3 scripts/galvo-control-gui.py --address rp4:9001
+
+# Pi 4 bench service, default port 9001, no GPIO17 estop until the switch is wired
+PI=<rp4-ssh-target> scripts/install-galvo-service.sh
+
+# drive one target and read status
+./target/debug/galvo-node --send-target <rp4-host:9001> \
+  --target-json "{\"x\":0.1,\"y\":-0.1,\"laser\":false,\"epoch\":1,\"sent_ns\":$(date +%s%N)}"
+```
+
+The default Pi service currently uses
+`--mode system --backend hw --listen 0.0.0.0:9001 --clock system --status-interval-ms 50 --target-age-ms 3000 --no-estop`
+and stops/disables the old `laser-node.service` because both binaries need the same DAC and GPIO12 laser
+line. The `3000 ms` target age is a temporary bench workaround while the PC and Pi clocks are not yet
+time-synchronized; tighten it toward the intended M3 age guard once LinuxPTP or another trusted time
+source is configured. Remove `--no-estop` from `GALVO_SERVICE_ARGS` after GPIO17 emergency-stop wiring has
+been verified.
+
 ## Status
 
 Verified software-side on both hosts (rustup toolchain in the user account, `rustc 1.99.1`,

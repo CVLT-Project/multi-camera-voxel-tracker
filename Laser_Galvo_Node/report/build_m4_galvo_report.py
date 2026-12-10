@@ -25,7 +25,7 @@ sys.dont_write_bytecode = True
 TEAM = "Voxel Camera with Laser Tracking"
 NODE = "GalvoNode"
 MILESTONE = "M4"
-REPORT_DATE = "1 December 2026"
+REPORT_DATE = "3 December 2026"
 OWNER = "laser team"
 CONCEPT_REF = "main:planning/build/VLT/20-concept.md"
 
@@ -383,9 +383,10 @@ STATUS = [
      "short write the ramp continues from the sample that actually went out. Card is chosen by name, not index.",
      "built", "exceeds the 0.5 ms block rate; the interpolation is a ramp to the setpoint, not p + v·dt + ½a·dt² "
      "against a placement time (F-VLT-5, stage 7 of T1)."),
-    ("Aim mapping", "normalized field −1.0 … +1.0 scaled linearly to i16 on two channels; no cube coordinates, "
-     "no galvo model, no clamping to the cube volume.", "partial", "GalvoModel and the cube envelope of F-VLT-9 "
-     "are missing; the field-to-mount orientation is measured and fixed in the scripts (F-VLT-5)."),
+     ("Aim mapping", "normalized field −1.0 … +1.0 scaled linearly to i16 on two channels; the `galvo-node` facade "
+      "adds a linear `GalvoModel` and clamps cube targets before safety/actuation.", "partial",
+      "a first model and cube clamp exist, but the full angle/beam-line calibration for F-VLT-9 and the "
+      "field-to-mount script mapping are still separate (F-VLT-5)."),
     ("Laser output", "digital line on one GPIO driven by a single clock thread; an edge is dated when its command "
      "arrives and applied at that deadline, spaced by the ring delay so that light and position land together; "
      "edges expire in order, coalesced to the newest state, queue capped at 4096.", "partial",
@@ -395,26 +396,32 @@ STATUS = [
      "setpoint when nothing arrives.", "missing", "no target timeout, no heartbeat, no on-chip watchdog, no "
      "pull-down on the enable line, and the node's own note 'no watchdog and no fail-safe path, by design' "
      "contradicts F-VLT-10, F-VLT-15, NF-VLT-25 and NF-VLT-30."),
-    ("Safety inputs", "none: the kill switch is a physical button in the laser supply.", "partial",
-     "NF-VLT-3 is met by hardware; F-VLT-30 (sense, report, broken-wire-reads-as-pressed) and T8 stages 1-2 are "
-     "not implemented."),
-    ("Node protocol", "line protocol on a Unix domain socket: SET, GET, DELAY; values clamped, malformed lines "
-     "dropped; one thread per connection.", "partial", "not the M3 contract: no Target, no GalvoStatus, no UDP, "
-     "no session, sequence, setup revision, arming epoch or validity stamps (F-VLT-22, F-VLT-23, F-VLT-24, F-VLT-25)."),
-    ("Time base", "local wall-clock and monotonic timers only; laser edge spacing is read from the ring the "
-     "driver agreed to.", "missing", "no PTP participation, so the node has no shared clock and cannot place a "
-     "spot at a shared-clock time (F-VLT-18, F-VLT-20, NF-VLT-5)."),
-    ("Status and monitoring", "GET answers the held setpoint; DELAY answers and sets the edge spacing live; the "
-     "startup log reports the card, rate, period, ring and scheduling actually obtained.", "partial",
-     "no GalvoStatus, no health or diagnostics push, no mirror stream, no trace pins (F-VLT-25, F-VLT-34, "
-     "F-VLT-37, NF-VLT-29)."),
+     ("Safety inputs", "GPIO input for the kill switch; default pull-up wiring reads an open or floating line as "
+      "pressed, the facade polls it, blocks targets and reports `GalvoStatus.kill_switch_pressed`.", "partial",
+      "NF-VLT-3 remains a physical supply cut; debounce, arming epoch, heartbeat rule and watchdog remain missing "
+      "(F-VLT-30, NF-VLT-25, NF-VLT-30)."),
+     ("Node protocol", "`galvo-node` speaks UDP JSON: `Target` in, `GalvoStatus` out, with epoch, sequence, "
+      "timestamps, clock state, laser off reason, kill state, metrics and decision counters; periodic status can be "
+      "sent to a status peer or the last target peer; the old `laser-node` socket remains for calibration.", "partial",
+      "not the full M3 contract: no session id, setup revision, arming epoch, validity stamps or MonitorMessage "
+      "stream (F-VLT-22, F-VLT-23, F-VLT-24, F-VLT-25)."),
+     ("Time base", "clock abstraction with simulated, system and PTP-file clocks; a JSON PTP offset file can make "
+      "`GalvoStatus.clock_valid` and `clock_offset_ns` non-zero, while target age is measured from that clock.", "partial",
+      "full LinuxPTP client, PTP master integration, sync gate at 0.5 ms and shared-clock placement remain "
+      "missing (F-VLT-18, F-VLT-20, NF-VLT-5)."),
+     ("Status and monitoring", "`GalvoStatus` reports the actual laser state, blocking reason, kill state, sequence, "
+      "clock state and summed ALSA underrun/short-write counters; decision counters count applied, blocked, clamped, "
+      "stale and invalid targets.", "partial",
+      "periodic status is available via `--status-interval-ms`; health/diagnostics push, full target-record stream "
+      "and trace pins are still missing (F-VLT-25, F-VLT-34, F-VLT-37, NF-VLT-29)."),
     ("Autostart and delivery", "rsync of the sources plus a release build on the target host, systemd user "
      "service enabled with linger, retried when the audio card appears late; survives reboot without a login.",
      "built", "no node image or one-script setup yet (NF-VLT-13, NF-VLT-28)."),
-    ("Tests", "17 unit tests in the source file (ramp arithmetic, packing and clamping, edge scheduling, delay "
-     "rules), three Python suites (57, 34 and 28 checks) for the drawing-to-field mapping and the mouse driver, "
-     "plus shell benches that need the hardware.", "built", "covers the arithmetic that cannot be seen on a "
-     "multimeter; the acceptance and timing tests of section 5 are still to be written."),
+     ("Tests", "62 Rust workspace unit tests (ramp arithmetic, packing/clamping, edge scheduling, delay rules, "
+      "safety, model, monitor, protocol, clock and estop), plus shell benches that need the hardware. A Pi 4 facade "
+      "test opened the DAC, GPIO12 laser line, UDP status and PTP-file clock state.", "built",
+      "covers the arithmetic and the facade decisions; the acceptance and timing tests of section 5 are still to be "
+      "written."),
 ]
 
 # 2. timing -----------------------------------------------------------------
@@ -536,21 +543,23 @@ PLATFORM = [
      "and the SoC's own audio output disabled; the laser pin is kept a plain digital output with no PWM overlay. "
      "The minimal image required by NF-VLT-28 (no desktop, no Wi-Fi and Bluetooth, no automatic updates, no other "
      "time service) is not yet scripted."),
-    ("Language and toolchain", "Rust (stable 1.9x, rustup in the user account), one binary, one source file with "
-     "its unit tests inside it, three threads: the ALSA writer, the laser edge clock and the socket loop; two "
-     "external crates (ALSA bindings, GPIO bindings) plus libc for scheduling. Formatting, lint and unit tests run "
-     "as one gate on a development machine; the release build runs on the target host in 17-33 s."),
+     ("Language and toolchain", "Rust Cargo workspace (stable 1.9x, rustup in the user account) with two binaries: "
+      "`laser-node` as the ALSA/GPIO actuator library and socket node, `galvo-node` as the Target/GalvoStatus safety "
+      "facade. Formatting, lint and `cargo test --workspace` run as one gate on a development machine; the release "
+      "workspace build runs on the target host."),
     ("Real-time scheduling", "the ALSA writer and the laser clock ask for SCHED_FIFO priority 50; this needs a "
      "raised real-time priority limit, which is one persistent root step per host (a user-manager limit file and a "
      "login limits file). Where it is refused the node logs it and widens its ring so that its write deadline is "
      "0.67 ms instead of 0.17 ms instead of losing samples."),
-    ("Service", "systemd user service, enabled with linger so it starts without a login, restart on failure with "
-     "no start limit so a card that appears late at boot is retried. Started within ~5 s after power-on in the "
-     "verified reboot test, with no restarts."),
-    ("Code delivery", "a deploy script rsyncs the sources to the node and builds there with the user's own "
-     "toolchain, and offers run, start, stop, send, get and delay subcommands; an autostart script installs and "
-     "refreshes the service. Nothing system-wide is installed and no root is needed except the one real-time limit "
-     "step and, where the GPIO groups are missing, the group and firmware-config edits, which are done by hand."),
+     ("Service", "systemd user services for both binaries, enabled with linger so they start without a login, restart "
+      "on failure with no start limit so a late ALSA card is retried. `galvo-node.service` can run the hardware "
+      "backend with UDP listen; installing it disables the old `laser-node.service` because both need the same DAC "
+      "and GPIO12 line."),
+     ("Code delivery", "scripts rsync the sources to the node and build there with the user's own toolchain: the old "
+      "`laser-node` deploy scripts remain, and new `deploy-galvo.sh`, `install-galvo-service.sh`, "
+      "`test-galvo-loopback.sh`, `test-galvo-periodic.sh` and `galvo-control-gui.py` cover build, service install, "
+      "UDP loopback/periodic status and a manual PC control/status GUI. Nothing system-wide is installed and no root "
+      "is needed except the real-time limit and GPIO/audio group steps."),
     ("Administration", "SSH with keys only; nothing over the network arms, disarms or changes the running loop "
      "(NF-VLT-10); configuration changes take effect at the node's restart."),
 ]
@@ -560,13 +569,17 @@ PLATFORM_GAPS = [
      "fresh-card setup, disabled services, package pinning"),
     ("Language of this node deviates from the architecture", "ADR-VLT-023 (Python 3 on every node)",
      "either the node is ported or the team records the compiled output kernel as the lever named in R-2"),
-    ("No shared clock participation", "NF-VLT-5, F-VLT-18, F-VLT-20", "PTP client on the node, offset and sync state "
-     "reported in GalvoStatus"),
-    ("No loop messages", "F-VLT-22, F-VLT-23, F-VLT-24, F-VLT-25", "Target in, GalvoStatus and MonitorMessage out"),
-    ("No status evidence for the other node", "F-VLT-25, F-VLT-34, F-VLT-37, NF-VLT-33",
-     "health, target_record and the mirror stream; WCET and underrun counters"),
-    ("No safety inputs or outputs", "F-VLT-30, NF-VLT-25, NF-VLT-30", "kill-switch sense, enable pull-down, "
-     "heartbeat rule, on-chip watchdog, target timeout"),
+    ("Partial shared-clock participation", "NF-VLT-5, F-VLT-18, F-VLT-20",
+     "PTP-file offset reader exists and reports offset in GalvoStatus; full LinuxPTP client and sync gate missing"),
+    ("Partial loop messages", "F-VLT-22, F-VLT-23, F-VLT-24, F-VLT-25",
+     "JSON Target and GalvoStatus over UDP exist, with optional periodic status; session, setup revision, arming "
+     "epoch, validity stamps and MonitorMessage missing"),
+    ("Partial status evidence for the other node", "F-VLT-25, F-VLT-34, F-VLT-37, NF-VLT-33",
+     "GalvoStatus reports underrun/short-write counters and decision counters; health/target_record/mirror stream "
+     "missing"),
+    ("Partial safety inputs and outputs", "F-VLT-30, NF-VLT-25, NF-VLT-30",
+     "GPIO kill-switch sense, target-age block and laser-off reason exist; enable pull-down, heartbeat rule, "
+     "on-chip watchdog and 100 ms timeout missing"),
 ]
 
 # 5. tests ------------------------------------------------------------------
@@ -622,7 +635,7 @@ def tests_logic(sim_note):
          "off-reason and the transition time", "recorded status timestamps: gaps ≤ 50 ms"),
         ("G-16", "sync gate", "F-VLT-20",
          "with the simulated offset beyond 0.5 ms the laser stays off", "simulated clock offset against the enable record"),
-        ("G-17", "ramp arithmetic (implemented, 17 unit tests)", "F-VLT-5, F-VLT-9",
+        ("G-17", "ramp arithmetic (implemented, 62 workspace unit tests)", "F-VLT-5, F-VLT-9",
          "each ramp lands exactly on the setpoint on its last frame, never overshoots, never drifts across "
          "periods, and is flat on a held setpoint", "unit test on the arithmetic, no hardware"),
         ("G-18", "edge schedule (implemented)", "F-VLT-5",
@@ -786,27 +799,27 @@ def open_points(text):
          "its block budget (R-2, finding A-6), so the decision is a change request to record, not a defect. Until "
          "it is decided the node cannot share code with the other nodes and cannot be replayed by the common harness.",
          "laser team with the control team", "ADR-VLT-023, NF-VLT-14, NF-VLT-22, R-2"),
-        ("O-2", "No loop protocol yet: the node speaks a line protocol on a local socket instead of the Target and "
-         "GalvoStatus messages, so it cannot take part in T1, T3, T6 or T8 with the other nodes. Session ids, "
-         "sequence numbers, setup revision, arming epoch and validity stamps are all missing.",
-         "laser team (messages: all three teams must review)", "F-VLT-22, F-VLT-23, F-VLT-24, F-VLT-25"),
-        ("O-3", "No fail-safe path in the node today: no target timeout, no heartbeat rule, no on-chip watchdog, no "
-         "pull-down on the enable line, and the node's own documentation states that no watchdog or fail-safe is "
-         "needed because the laser is eye-safe. That is a direct conflict with the requirement set and must be "
-         "resolved before any integration test.",
-         "laser team", "F-VLT-10, F-VLT-15, NF-VLT-25, NF-VLT-30, ADR-VLT-010"),
-        ("O-4", "Kill switch: implemented as a physical button that cuts the laser supply (that is the hardware "
-         "half). The software half of the requirement - sensing it on an input, reporting it, and treating a broken "
-         "sense wire as pressed - is not implemented, so T8 has no stage in this node yet.",
-         "laser team", "F-VLT-30, NF-VLT-3, NF-VLT-26"),
-        ("O-5", "No shared clock: the node has no PTP participation, so it cannot place a spot at a shared-clock "
-         "time, cannot judge a target's validity against its own clock and cannot contribute the full-second marks "
-         "that measure the precision independently.",
-         "laser team (clock library: control team)", "NF-VLT-5, F-VLT-18, F-VLT-20, NF-VLT-29"),
-        ("O-6", "No galvo model: the node commands a normalized field, not cube points. The cube envelope, the "
-         "angle limits, the beam line and the scan fit are missing, so F-VLT-9 clamping and the placement share of "
-         "the error budget cannot be tested yet.",
-         "laser team", "F-VLT-5, F-VLT-9, F-VLT-13, NF-VLT-32, NF-VLT-35"),
+         ("O-2", "Loop protocol started but not complete: `galvo-node` exchanges JSON `Target` and `GalvoStatus` "
+          "over UDP and can send periodic status, but session ids, setup revision, arming epoch, validity stamps and "
+          "MonitorMessage are not implemented, so full T1/T3/T6/T8 integration is not complete.",
+          "laser team (messages: all three teams must review)", "F-VLT-22, F-VLT-23, F-VLT-24, F-VLT-25"),
+         ("O-3", "Partial fail-safe path: target age, kill-switch blocking, invalid-target blocking, laser-off reason "
+          "and park on exit exist, but the 100 ms target timeout semantics, heartbeat rule, on-chip watchdog and "
+          "enable pull-down are not implemented. The old eye-safe note must still be superseded by the requirement "
+          "set before integration.",
+          "laser team", "F-VLT-10, F-VLT-15, NF-VLT-25, NF-VLT-30, ADR-VLT-010"),
+         ("O-4", "Kill switch: the physical supply cut and a GPIO17 input sense now exist, with default pull-up "
+          "wiring reading an open/floating line as pressed and reporting it in `GalvoStatus`. The wiring has to be "
+          "verified against the delivered button, and debounce, arming epoch, heartbeat and watchdog remain open.",
+          "laser team", "F-VLT-30, NF-VLT-3, NF-VLT-26"),
+         ("O-5", "Shared clock started as a clock abstraction: the facade can consume a JSON PTP offset file and "
+          "reports clock validity/offset. Full LinuxPTP participation is not installed or configured on the bench, "
+          "so the 0.5 ms sync gate, shared-clock placement and full-second marks are still missing.",
+          "laser team (clock library: control team)", "NF-VLT-5, F-VLT-18, F-VLT-20, NF-VLT-29"),
+         ("O-6", "First galvo model exists: cube clamping and a linear axis model project a cube target before "
+          "safety/actuation. The measured angle limits, beam line, scan fit and calibration of the delivered unit "
+          "are still missing, so the placement share of the error budget is not closed.",
+          "laser team", "F-VLT-5, F-VLT-9, F-VLT-13, NF-VLT-32, NF-VLT-35"),
         ("O-7", "Level matching and the usable scan angle (open hardware fact): the DAC's ≈ ±2.97 V covers ≈ 59 % "
          "of the driver's ±5 V input, i.e. ≈ ±8.9° optical, while the reference installation needs ≈ ±14.2° with "
          "the 10 % margin. Wiring type, connector, gain setting, angle per volt and the step response of the "
@@ -815,10 +828,10 @@ def open_points(text):
         ("O-8", "Laser switch-off delay has no measurement: 8 ms is an estimate from the datasheets and it sets "
          "the output stage of T3, T6 and the fault reactions; the target-loss reaction has only 0.5 ms slack left "
          "against its 110 ms limit because of it.", "laser team", "finding A-3, NF-VLT-16, F-VLT-16, F-VLT-10"),
-         ("O-9", "Timing evidence is not yet complete for the current Pi 4 target: the current evidence is bench "
-          "configuration and soak evidence; the 10-minute full-load run, WCET high-water marks, the 0.33 ms ring "
-          "and the real-time priority behaviour still have to be recorded on the Pi 4 before the node slice is "
-          "accepted.", "laser team", "NF-VLT-15, NF-VLT-33, R-2"),
+          ("O-9", "Timing evidence is not yet complete for the current Pi 4 target: bench configuration, soak "
+           "evidence and a short UDP facade test exist, but the 10-minute full-load run, WCET high-water marks, the "
+           "0.33 ms ring under target traffic and the real-time priority behaviour still have to be recorded on the "
+           "Pi 4 before the node slice is accepted.", "laser team", "NF-VLT-15, NF-VLT-33, R-2"),
         ("O-10", "Real-time priority needs a persistent root step on each host; without it the node's delay is "
          "2.7 ms instead of 0.33 ms. Whether the final node image grants it by capability instead of by login "
          "limits is undecided.", "laser team with integration support", "NF-VLT-28, NF-VLT-33, F-VLT-5"),
@@ -896,16 +909,25 @@ def bench_image_block() -> str:
             "  caption: [Placeholder for the galvo bench setup photo; real bench images will be supplied later.]\n"
             ")\n"
         )
-    out = []
-    for img in images:
-        rel = pathlib.PurePosixPath("..", "..", "assets", img.name)
-        out.append(
+    rels = [typ_str(str(pathlib.PurePosixPath("..", "..", "assets", img.name))) for img in images]
+    if len(rels) == 1:
+        return (
             "#figure(\n"
-            "  image(" + typ_str(str(rel)) + ", width: 92%),\n"
+            f"  image({rels[0]}, width: 92%),\n"
             "  caption: [Bench setup.]\n"
             ")\n"
         )
-    return "\n".join(out)
+
+    pair = ",\n    ".join(f"image({rel}, width: 100%)" for rel in rels[:2])
+    return (
+        "#figure(\n"
+        "  grid(columns: (1fr, 1fr), column-gutter: 3mm,\n"
+        f"    {pair}\n"
+        "  ),\n"
+        "  caption: [Bench setup. The left view shows the assembled node, DAC, driver and laser wiring; "
+        "the right view shows the Pi 4 bench position used for the manual UDP status checks.]\n"
+        ")\n"
+    )
 
 
 def build() -> str:
@@ -1231,7 +1253,17 @@ def main() -> int:
     typ = OUT_DIR / f"{STEM}.typ"
     typ.write_text(escape_quotes(build()), encoding="utf-8")
     pdf = OUT_DIR / f"{STEM}.pdf"
-    res = subprocess.run(["typst", "compile", "--ignore-system-fonts", str(typ), str(pdf)])
+    res = subprocess.run(
+        [
+            "typst",
+            "compile",
+            "--ignore-system-fonts",
+            "--root",
+            str(HERE),
+            str(typ),
+            str(pdf),
+        ]
+    )
     if res.returncode == 0:
         print(pdf)
     return res.returncode
