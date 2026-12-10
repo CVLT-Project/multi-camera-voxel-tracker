@@ -73,14 +73,16 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(good, [])
 
     def test_chain_stages_per_update(self) -> None:
-        """§11.2 T1 per position update: control action 1 ms, to_control 12 ms, to_galvo 5 ms, end to end 45 ms."""
-        ok = {"camera_input": 3.0, "camera_action": 3.0, "to_control": 9.0, "control_action": 0.5,
-              "to_galvo": 4.5, "end_to_end": 20.0}
+        """§11.2 T1 per position update: frame wait 13 ms, control action 1 ms, to_control 12 ms, to_galvo 5 ms,
+        the whole chain end to end 45 ms (v10)."""
+        ok = {"frame_wait": 10.0, "camera_input": 3.0, "camera_action": 3.0, "to_control": 9.0, "control_action": 0.5,
+              "to_galvo": 4.5, "mirror_settle": 1.0, "end_to_end": 31.0}
         self.assertEqual(self.c.chain_entry(ok, T_EXP, TSEQ), [])
-        bad = {**ok, "control_action": 1.4, "to_control": 13.0, "to_galvo": 5.5, "end_to_end": 46.0}
+        bad = {**ok, "frame_wait": 14.0, "control_action": 1.4, "to_control": 13.0, "to_galvo": 5.5, "end_to_end": 46.0}
         inc = self.c.chain_entry(bad, T_EXP, TSEQ)
-        self.assertEqual(sorted(self.checks(inc)), ["control_action", "deadline", "to_control", "to_galvo"])
+        self.assertEqual(sorted(self.checks(inc)), ["control_action", "deadline", "frame_wait", "to_control", "to_galvo"])
         self.assertTrue(all(i.transaction == "T1" for i in inc))
+        self.assertEqual({i.check: i.node for i in inc}["frame_wait"], "camera")
 
     def test_ball_track(self) -> None:
         """Physical plausibility: beyond 1.5 × the NF-VLT-1 envelope, fusion residual, outside the cube."""

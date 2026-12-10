@@ -14,7 +14,10 @@ installation's setup, and `calibration_valid = false` (OQ-18 option 1).
 
 Monitoring (S7 part 2): with `monitor` set (a MonitorLink-like object), every sent Observation and
 CameraCalibration is mirrored and a small `image` with the camera's own detection goes out at 5 Hz,
-so the monitor can be tested on a simulated world. `announced_cx_shift_px` sends a calibration whose
+so the monitor can be tested on a simulated world. The image is a grey placeholder unless `render`
+is set: a function of the exposure time that returns the 640 × 480 RGB frame (the monitor demo
+plugs in the camera team's SimFrameSource, so the dashboard shows the markers and the ball).
+`announced_cx_shift_px` sends a calibration whose
 principal point is shifted (with its own valid `calibration_id`) while the camera keeps detecting with
 the true one — a wrong calibration the system accepts (F-VLT-38 acceptance).
 """
@@ -74,6 +77,7 @@ class SyntheticCamera:
         self._rng = np.random.default_rng((self.faults.seed, self.camera_id))
         self.spot_source: Any = None             # a sim.laser_rig.LaserRig; None = no laser in the scene
         self.monitor: Any = None                 # S7 part 2: mirror and images to the monitor
+        self.render: Any = None                  # t_exposure → 640 × 480 RGB frame for the image; None = placeholder
         self._codec = MessageCodec()
         self._last_image: Ns | None = None
 
@@ -92,7 +96,17 @@ class SyntheticCamera:
     def _push_image(self, obs: Observation) -> None:
         from tests.monitor.helpers import image
         ball, spot = obs.ball, obs.spot
-        self.monitor.push("image", {**image(obs.frame_seq), "t_exposure_ns": str(obs.t_exposure_ns), "overlay": {
+        frame = image(obs.frame_seq)
+        if self.render is not None:
+            import base64
+
+            import cv2
+            small = cv2.resize(self.render(obs.t_exposure_ns), (frame["width"], frame["height"]),
+                               interpolation=cv2.INTER_AREA)
+            ok, enc = cv2.imencode(".jpg", cv2.cvtColor(small, cv2.COLOR_RGB2BGR), [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+            if ok:
+                frame["jpeg_b64"] = base64.b64encode(enc.tobytes()).decode("ascii")
+        self.monitor.push("image", {**frame, "t_exposure_ns": str(obs.t_exposure_ns), "overlay": {
             "ball": None if ball is None else {"u": round(ball.u * IMAGE_SCALE, 2), "v": round(ball.v * IMAGE_SCALE, 2),
                                                "radius_px": round(ball.radius_px * IMAGE_SCALE, 2)},
             "spot": None if spot is None else {"u": round(spot.u * IMAGE_SCALE, 2), "v": round(spot.v * IMAGE_SCALE, 2)}}})

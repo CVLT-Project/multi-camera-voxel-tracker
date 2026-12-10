@@ -57,12 +57,17 @@ class LaptopChainTest(unittest.TestCase):
         return self.server.view(T)["chain"][window]
 
     def test_stages_of_one_update(self) -> None:
+        """The second of two frames 10 ms apart: frame wait 10 ms + 22.2 ms exposure → applied + 1 ms (v10)."""
         self.one_update()
+        self.one_update(shift=10 * MS, slot_seq=1)
         st = self.chain()["stages"]
         expected = {"camera_input": 3.4, "camera_action": 3.91, "to_control": 9.89, "control_action": 1.0,
-                    "to_galvo": 4.0, "end_to_end": 22.2}
+                    "to_galvo": 4.0, "mirror_settle": 1.0}
         for stage, ms in expected.items():
-            self.assertEqual(st[stage]["count"], 1, stage)
+            self.assertEqual(st[stage]["count"], 2, stage)
+            self.assertAlmostEqual(st[stage]["mean"], ms, places=3, msg=stage)
+        for stage, ms in {"frame_wait": 10.0, "end_to_end": 33.2}.items():
+            self.assertEqual(st[stage]["count"], 1, stage)                      # the first frame has no wait
             self.assertAlmostEqual(st[stage]["mean"], ms, places=3, msg=stage)
         self.assertAlmostEqual(st["camera1/to_control"]["mean"], 9.89, places=3)
         self.assertEqual(self.chain()["deadline_misses"], 0)
@@ -81,7 +86,7 @@ class LaptopChainTest(unittest.TestCase):
         self.one_update(shift=20 * MS, slot_seq=1)
         self.one_update(shift=40 * MS, slot_seq=2)
         self.assertEqual(self.chain("run")["stages"]["end_to_end"]["count"], 2)
-        self.assertEqual(self.chain("session")["stages"]["end_to_end"]["count"], 3)
+        self.assertEqual(self.chain("session")["stages"]["end_to_end"]["count"], 2)   # the first frame has no wait
         self.control("run_result", {"run_id": 4, "t_start_ns": "1", "t_end_ns": "2", "duration_s": 5.0,
                                     "hit_s": 4.0, "gap_s": 0.0, "hit_rate": 0.8, "outcome": "completed"})
         last = self.server.view(T)["chain"]["last_run"]
@@ -91,7 +96,7 @@ class LaptopChainTest(unittest.TestCase):
         runs = [x["chain_run"] for x in lines if "chain_run" in x]
         self.assertEqual([(r["run_id"], r["stages"]["end_to_end"]["count"]) for r in runs], [(4, 2)])
         sessions = [x["chain_session"] for x in lines if "chain_session" in x]
-        self.assertEqual(sessions[-1]["stages"]["end_to_end"]["count"], 3)          # written at close
+        self.assertEqual(sessions[-1]["stages"]["to_galvo"]["count"], 3)            # written at close
 
     def test_new_control_session_starts_afresh(self) -> None:
         self.one_update()
@@ -101,10 +106,10 @@ class LaptopChainTest(unittest.TestCase):
     def test_view_refreshes_at_most_once_per_second(self) -> None:
         """D-67: snapshots are recomputed at most every 1 s of laptop time, not on every 250 ms event."""
         self.one_update(slot_seq=0)
-        self.assertEqual(self.server.view(T)["chain"]["session"]["stages"]["end_to_end"]["count"], 1)
+        self.assertEqual(self.server.view(T)["chain"]["session"]["stages"]["to_galvo"]["count"], 1)
         self.one_update(shift=20 * MS, slot_seq=1)
-        self.assertEqual(self.server.view(T + 500 * MS)["chain"]["session"]["stages"]["end_to_end"]["count"], 1)
-        self.assertEqual(self.server.view(T + S)["chain"]["session"]["stages"]["end_to_end"]["count"], 2)
+        self.assertEqual(self.server.view(T + 500 * MS)["chain"]["session"]["stages"]["to_galvo"]["count"], 1)
+        self.assertEqual(self.server.view(T + S)["chain"]["session"]["stages"]["to_galvo"]["count"], 2)
 
     def test_stage_incident_carries_the_update(self) -> None:
         """D-68 drill-down: a control action of 2 ms (> 1 ms, T1 stage 5) gives an incident with the update's
@@ -118,7 +123,8 @@ class LaptopChainTest(unittest.TestCase):
         self.assertEqual(len(inc), 1)
         self.assertEqual((inc[0]["transaction"], inc[0]["seqs"], inc[0]["limit"]), ("T1", [TSEQ], 1.0))
         self.assertAlmostEqual(inc[0]["stages"]["control_action"], 2.0)
-        self.assertAlmostEqual(inc[0]["stages"]["end_to_end"], 22.2)
+        self.assertAlmostEqual(inc[0]["stages"]["to_galvo"], 3.0)
+        self.assertNotIn("end_to_end", inc[0]["stages"])                       # first frame: no frame wait (v10)
 
 
 if __name__ == "__main__":

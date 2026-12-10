@@ -74,8 +74,8 @@ cd src && python3 -m tools.monitor_demo
 ```
 
 Open <http://127.0.0.1:8080/> in a browser. The ball is held for 3 s, then swings for 60 s; the
-control node goes to `TRACKING`. The camera images are grey placeholders, the overlays (fused ball,
-aim point, spot) are real.
+control node goes to `TRACKING`. The camera images are rendered by the camera simulator (markers on
+the cube walls, the ball, the laser spot); the overlays (fused ball, aim point, spot) are real.
 
 Try a fault:
 
@@ -85,6 +85,7 @@ Try a fault:
 | `--misaim 10` | knocks the galvo ≈ 80 mm off 10 s into tracking → alarm, latch |
 | `--cx-shift 5` | camera 1 announces a wrong calibration (cx + 5 px) |
 | `--monitor host:port` | push to a monitor elsewhere (default `127.0.0.1:5040`) |
+| `--no-render` | grey placeholder images instead of rendered frames (less CPU) |
 
 The monitor writes one session file per run into `monitor_sessions/` (no images).
 

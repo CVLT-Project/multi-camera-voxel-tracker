@@ -442,7 +442,7 @@ function render() {
 
 /* ---------- chain statistics (F-VLT-39, D-66) ---------- */
 let chainWindow = "1s";
-const STAGE_ORDER = ["camera_input", "camera_action", "to_control", "control_action", "to_galvo", "end_to_end"];
+const STAGE_ORDER = ["frame_wait", "camera_input", "camera_action", "to_control", "control_action", "to_galvo", "mirror_settle", "end_to_end"];
 function renderChain() {
   const all = view.chain || {}, snap = all[chainWindow];
   const tb = $("#chaintbl tbody"), ct = $("#camtbl tbody");

@@ -8,7 +8,9 @@ monitor_host, 127.0.0.1:5040). Start the monitor first, then this, then open the
     cd src && python3 -m tools.monitor_demo              # terminal 2
     browser: http://127.0.0.1:8080/
 
-The images are the test doubles' 1 × 1 placeholder (grey); the overlays are real. `--misaim S`
+The images are rendered by the camera team's SimFrameSource (markers on the cube walls, the ball)
+with the simulated laser spot drawn in; `--no-render` sends the grey placeholder instead. The
+overlays are real. `--misaim S`
 knocks the galvo ≈ 80 mm off S seconds after tracking starts (alarm, latch); `--cx-shift PX` makes
 camera 1 announce a wrong calibration (F-VLT-38). Test tooling: uses the control tests' setup and
 camera double, not for the real nodes.
@@ -19,12 +21,47 @@ from __future__ import annotations
 import argparse
 
 
+def _renderer(scenario, camera_id: int, rig, clock):
+    """The camera's view for the dashboard: SimFrameSource draws the markers and the ball (its own
+    laser spot comes from the scenario, which has none here), the spot of the simulated galvo is
+    drawn on top."""
+    import json
+    from pathlib import Path
+
+    import cv2
+
+    from camera.marker_map import MarkerMap
+    from camera.sim_camera import ImageFaults, SimFrameSource
+    from common.camera_model import CameraModel
+
+    cfg_dir = Path(__file__).resolve().parent.parent / "config"
+    profile = json.loads((cfg_dir / "camera_profile.json").read_text())
+    src = SimFrameSource(scenario, camera_id, profile, clock, marker_map=MarkerMap.load(cfg_dir / "marker_map_400mm.json"),
+                         faults=ImageFaults(laser_off=True), rolling_shutter=False)
+    cal = scenario.calibrations[camera_id]
+    model = CameraModel(cal)
+
+    def render(t: int):
+        img = src.render_at(t)
+        spot = rig.spot(t)
+        if spot is not None and rig.visible(spot, cal.t_mm):
+            try:
+                u, v = model.project(spot.position)
+            except ValueError:
+                return img
+            cv2.circle(img, (int(round(u)), int(round(v))), 3, (255, 40, 40), -1, cv2.LINE_AA)
+        return img
+
+    return render
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="VLT: the simulated system pushing to the monitor, in real time")
     ap.add_argument("--monitor", default="127.0.0.1:5040", help="monitor_host of the laptop (host:port)")
     ap.add_argument("--seconds", type=float, default=60.0, help="length of the swing after a 3 s hold")
     ap.add_argument("--misaim", type=float, default=None, metavar="S", help="knock the galvo S s into tracking")
     ap.add_argument("--cx-shift", type=float, default=0.0, metavar="PX", help="camera 1 announces cx + PX")
+    ap.add_argument("--no-render", action="store_true", help="grey placeholder images instead of rendered frames")
     args = ap.parse_args(argv)
 
     from common.galvo_model import GalvoModel
@@ -45,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     for cam in w.cameras:
         cam.monitor = MonitorLink(cfg, f"camera{cam.camera_id}", w.clock, cam.session_id)
         links.append(cam.monitor)
+        if not args.no_render:
+            cam.render = _renderer(sc, cam.camera_id, w.rig, w.clock)
     tracking_since: list[int] = []
 
     def after(who, now) -> None:

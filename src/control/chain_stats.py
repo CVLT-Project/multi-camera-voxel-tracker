@@ -3,14 +3,16 @@
 F-VLT-39, NF-VLT-18, NF-VLT-33 (D-53, D-54).
 
 One entry per position update whose Target the galvo node applied. Stages that the timestamps can
-see (§11.2 T1; the wait for the next frame and the mirror settling are not visible — NF-VLT-29):
+see (§11.2 T1), plus the two the nodes cannot time directly (v10):
 
+    frame_wait       t_exposure − previous t_exposure  wait for the frame (row 1)       budget 13 ms
     camera_input     t_readout − t_exposure          mid-exposure → readout complete   budget 6 ms
     camera_action    t_sent − t_readout              detection, encode, send           budget 4 ms
     to_control       t_received − t_sent             transmission + wait for the step  budget 12 ms
     control_action   target t_created − t_received   gate … Target                     budget 1 ms
     to_galvo         t_applied − target t_created    transmission + wait for t_place   budget 5 ms
-    end_to_end       t_applied − t_exposure
+    mirror_settle    constant from the budget         mirror step and settling (row 8)  budget 1 ms
+    end_to_end       frame_wait + (t_applied − t_exposure) + mirror_settle             deadline 45 ms
 
 The wait for t_place (fusion step + placement lead) absorbs whatever the control action leaves of
 its 1 ms, so `to_galvo` is budgeted with the whole placement lead, 5 ms (§11.2 T1 stages 5–7;
@@ -18,8 +20,16 @@ revised in S7 part 2, finding S7-3 — it was 4 ms and every update exceeded it)
 `t_received` is the drain time at the start of the fusion step (the links keep no per-datagram
 receive stamp), so transmission and the wait for the step form one stage. The chain stages use the
 camera with the oldest exposure among those used (the one that sets t_source), so they add up to
-end_to_end exactly; every used camera's own stages are kept as `cameraN/<stage>`. A camera
-contributes only when its observation is new since its last contribution.
+end_to_end exactly (v10: the whole T1 chain, held against the 45 ms deadline of NF-VLT-18); every
+used camera's own stages are kept as `cameraN/<stage>`. A camera contributes only when its
+observation is new since its last contribution.
+`frame_wait` is the interval to the frame this camera contributed last: the control node keeps only
+the newest frame per camera, so frames superseded in between were captured but never seen here, and
+the interval is divided by the sequence step — exact for consecutive frames, their mean otherwise;
+frames the camera dropped carry no sequence number and lengthen it. A camera's first contribution,
+a new camera session or a sequence number that did not grow give no `frame_wait`, and an update
+without one gives no `end_to_end`. `mirror_settle` is taken from the budget (only the independent
+measurement of NF-VLT-29 sees it).
 Windows: last second (by t_applied), current run, session. Deadline misses (end_to_end > 45 ms) and
 targets never applied (dropped after `PENDING_MAX_NS`) are counted.
 """
@@ -33,9 +43,10 @@ from typing import Literal
 from common.messages import GalvoStatus, Observation, Target
 from common.types import Ns
 
-STAGES = ("camera_input", "camera_action", "to_control", "control_action", "to_galvo")
-BUDGET_MS = {"camera_input": 6.0, "camera_action": 4.0, "to_control": 12.0, "control_action": 1.0,
-             "to_galvo": 5.0, "end_to_end": 45.0}
+STAGES = ("frame_wait", "camera_input", "camera_action", "to_control", "control_action", "to_galvo", "mirror_settle")
+BUDGET_MS = {"frame_wait": 13.0, "camera_input": 6.0, "camera_action": 4.0, "to_control": 12.0, "control_action": 1.0,
+             "to_galvo": 5.0, "mirror_settle": 1.0, "end_to_end": 45.0}
+MIRROR_SETTLE_MS = BUDGET_MS["mirror_settle"]
 DEADLINE_MS = 45.0
 PENDING_MAX_NS = 200_000_000
 WINDOW_NS = 1_000_000_000
@@ -64,7 +75,7 @@ def _stats(values: list[float]) -> dict:
 class ChainStats:
     def __init__(self) -> None:
         self._pending: dict[int, tuple[Ns, dict[str, float]]] = {}    # target seq → (t_created, stages so far)
-        self._last_seq: dict[int, int] = {}                           # camera → frame_seq last counted
+        self._last: dict[int, tuple[str, int, Ns]] = {}               # camera → (session, frame_seq, t_exposure) last counted
         self._session: list[tuple[Ns, dict[str, float]]] = []
         self._run: list[tuple[Ns, dict[str, float]]] = []
         self._recent: deque[tuple[Ns, dict[str, float]]] = deque()
@@ -77,15 +88,18 @@ class ChainStats:
         `t_fused` is kept for the interface; the target's t_created ends control_action."""
         if target is None or not obs:
             return
-        new = {c: o for c, o in obs.items() if self._last_seq.get(c) != o.frame_seq and c in t_received}
+        new = {c: o for c, o in obs.items()
+               if (self._last.get(c) or (None, None))[1] != o.frame_seq and c in t_received}
         if not new:
             return
-        for c, o in new.items():
-            self._last_seq[c] = o.frame_seq
         rec: dict[str, float] = {}
         oldest = min(obs, key=lambda c: obs[c].t_exposure_ns)
         for c, o in new.items():
             st = self._camera_stages(o, t_received[c], target.t_created_ns)
+            wait = self._frame_wait(self._last.get(c), o)
+            if wait is not None:
+                st["frame_wait"] = wait
+            self._last[c] = (o.session_id, o.frame_seq, o.t_exposure_ns)
             for k, v in st.items():
                 rec[f"camera{c}/{k}"] = v
             if c == oldest:
@@ -94,6 +108,12 @@ class ChainStats:
             rec = {k: v for k, v in rec.items() if "/" in k}
         rec["_t_exposure"] = obs[oldest].t_exposure_ns / 1e6
         self._pending[target.seq] = (target.t_created_ns, rec)
+
+    @staticmethod
+    def _frame_wait(last: tuple[str, int, Ns] | None, o: Observation) -> float | None:
+        if last is None or last[0] != o.session_id or o.frame_seq <= last[1]:
+            return None
+        return (o.t_exposure_ns - last[2]) / (o.frame_seq - last[1]) / 1e6
 
     @staticmethod
     def _camera_stages(o: Observation, t_rx: Ns, t_target: Ns) -> dict[str, float]:
@@ -121,11 +141,13 @@ class ChainStats:
         rec["to_galvo"] = (t - t_created) / 1e6
         t_exp = rec.pop("_t_exposure")
         if "camera_input" in rec:
-            rec["end_to_end"] = t / 1e6 - t_exp
+            rec["mirror_settle"] = MIRROR_SETTLE_MS
+        if "frame_wait" in rec and "camera_input" in rec:
+            rec["end_to_end"] = rec["frame_wait"] + t / 1e6 - t_exp + MIRROR_SETTLE_MS
             if rec["end_to_end"] > DEADLINE_MS:
                 self.deadline_misses["run"] += 1
                 self.deadline_misses["session"] += 1
-        else:
+        elif "camera_input" not in rec:
             del rec["to_galvo"]
         entry = (t, rec)
         self._session.append(entry)
