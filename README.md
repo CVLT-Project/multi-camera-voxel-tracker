@@ -56,6 +56,9 @@ python3 -m unittest discover -s src/tests/control -t src -p "test_*.py"      # o
 python3 -m unittest discover -s src -t src -p "test_fusion.py" -v            # one module, with test names
 ```
 
+A PDF test report of the control node (results, the functional tests in detail, all tests in a few
+words): `python3 planning/build/reports/build_control_test_report.py` (needs the Typst CLI).
+
 Always keep `-t src`: the tests import the package from `src/`. The tests need no hardware, no
 network (loopback UDP on 127.0.0.1 only) and no root. One test is marked *expected failure*; the
 run ends with `OK (expected failures=1)`.
