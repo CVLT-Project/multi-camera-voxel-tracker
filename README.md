@@ -26,7 +26,7 @@ the [planning registers](#reference); the design is in `planning/build/VLT/`.
 | `src/tools/` | Helper programs: monitor demo, marker sheets, timing-offset check |
 | `src/tests/` | Hardware-free tests (`common`, `camera`, `control`, `monitor`) |
 | `src/config/` | Installation config, marker map, camera profile, printable markers |
-| `deploy/` | Raspberry Pi provisioning: setup script, systemd unit, PTP config |
+| `deploy/` | Raspberry Pi provisioning: setup script, systemd units, PTP configs (grandmaster, slave) |
 | `planning/` | Planning and design documents (skill suite) — not needed to run anything |
 
 ## Setup (PC, no hardware)
@@ -127,24 +127,31 @@ pushes to `monitor_host`.
 
 ## Running on the hardware
 
-Camera nodes are Raspberry Pi 3 Model B+ with the IMX219 camera, synchronised by PTP on an
-isolated switch.
+Camera nodes and the control node are Raspberry Pi 3 Model B+ (cameras with the IMX219),
+synchronised by PTP on an isolated switch. The control node is the PTP grandmaster; the camera
+nodes are its slaves.
 
 ```bash
-# on each camera Pi, as root, with the repo cloned to /opt/vlt/multi-camera-voxel-tracker
-sudo ./deploy/setup_pi.sh <0|1|2>            # optional 2nd argument: repo directory
-sudo systemctl start vlt-camera@<0|1|2>
-journalctl -u vlt-camera@0 -f                 # follow the log
+# on each Pi, as root, with the repo cloned to /opt/vlt/multi-camera-voxel-tracker
+sudo ./deploy/setup_pi.sh control             # control node; optional 2nd argument: repo directory
+sudo ./deploy/setup_pi.sh <0|1|2>             # camera node
+sudo systemctl start vlt-control              # or vlt-camera@<0|1|2>
+journalctl -u vlt-control -f                  # follow the log
+sudo pmc -u -b 0 'GET PORT_DATA_SET'          # PTP port state: MASTER on the control node, SLAVE on the cameras
+sudo pmc -u -b 0 'GET TIME_STATUS_NP'         # on a camera: master_offset (ns) to the grandmaster
 ```
 
-`setup_pi.sh` installs the OS packages (picamera2, OpenCV, NumPy, gpiozero, linuxptp), disables
-NTP, Wi-Fi and Bluetooth, installs the PTP slave config and the `vlt` package, and enables
-`vlt-camera@<id>.service` (logs in `/var/log/vlt`). It can be run again; `systemctl disable`
-reverts the service.
+`setup_pi.sh` installs the OS packages (OpenCV, NumPy, gpiozero, linuxptp; picamera2 on camera
+nodes), disables NTP, Wi-Fi and Bluetooth, installs `ptp4l` as grandmaster (`control`) or slave
+(`0|1|2`), creates the service user `vlt`, installs the `vlt` package and enables
+`vlt-control.service` or `vlt-camera@<id>.service` (logs in `/var/log/vlt`; the control node
+keeps the galvo calibration in `/var/lib/vlt`). Start the control node's `ptp4l` first or at the
+same time; the cameras report *not synced* until it runs. The script can be run again;
+`systemctl disable` reverts the service.
 
 The physical setup (cube, camera mounts, printing and measuring the markers, trace pin) is described
-in [`src/camera/README.md`](src/camera/README.md) §4. Provisioning of the control and galvo
-nodes is not scripted yet.
+in [`src/camera/README.md`](src/camera/README.md) §4. Provisioning of the galvo node is not
+scripted yet.
 
 ## Reference
 

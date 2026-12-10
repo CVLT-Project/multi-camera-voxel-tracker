@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 23
+revision: 24
 created: 2026-12-05T10:03
-updated: 2026-12-10T13:00
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), VLT/20-concept.v9.md@2 (version 0.9), VLT/20-concept.v10.md@1 (version 0.10), CONTEXT.md, decisions/, test_tooling.md@11, deployment.md@2
+updated: 2026-12-10T15:00
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), VLT/20-concept.v9.md@2 (version 0.9), VLT/20-concept.v10.md@1 (version 0.10), CONTEXT.md, decisions/, test_tooling.md@11, deployment.md@4
 feature: VLT
 git: yes
 ---
@@ -699,6 +699,15 @@ _Decided by the user on 2026-12-09: PR #34 merged; S7 part 2 on branch `vlt/moni
 - **Built:** `SyntheticCamera.render` (optional: exposure time → 640 × 480 RGB frame; unset = placeholder, the tests are unchanged); `tools/monitor_demo.py` plugs in the camera team's `SimFrameSource` (markers, ball; its own spot off) and draws the simulated galvo's spot; `--no-render` keeps the placeholder. No product code changed.
 - **Checked by hand:** `monitor_server` + `tools.monitor_demo --seconds 4 --misaim 1.5`: rendered images on all three cameras (≈ 9.6 kB base64 each, limit 40 kB), alarm → safe as before. README and `test_tooling.md` updated.
 - **Tests:** 261 run, OK with 1 expected failure.
+
+### S2 deploy part — PTP grandmaster on the control node
+
+- **Traces to:** NF-VLT-5, NF-VLT-24, NF-VLT-13, NF-VLT-28, ADR-VLT-002 (concept v10: §11 ControlNode "PTP grandmaster", module tree `deploy/`, traceability NF-VLT-5 → `deploy/ (ptp4l)` in S2).
+- **Built:** `deploy/ptp4l-master.conf` (`masterOnly 1`; software timestamps, UDPv4, E2E, domain 0 and UDS path as the slave config; Sync every 250 ms = `logSyncInterval -2`, the control plan's M4 selection; Delay_Req interval −3 advertised as in the slave config); `deploy/vlt-control.service` (after `ptp4l`, user `vlt`, `LimitRTPRIO` for the RtLoop's SCHED_FIFO, logs `/var/log/vlt`, stored galvo calibration `/var/lib/vlt`); `deploy/setup_pi.sh` takes the role `control` next to `0|1|2` (no picamera2 on the control node; `ptp4l` restarted so a changed config takes effect; creates the service user `vlt`, which the camera unit already required). No product code changed: ClockStatus already counts port state MASTER as locked.
+- **Red → green:** `tests/control/test_deploy_ptp_master.py` (7): master-only and slave-only, master and slave agree on timestamping, delay mechanism, transport, domain and UDS path, master Sync interval 250 ms, the unit runs `control.control_node` after `ptp4l` with flags the node accepts and config files that exist, `bash -n` on the setup script. Mutation: master `domainNumber 1` → 1 failure.
+- **Not checked here (hardware):** CTL-I-04 (slave offsets ≤ 0.5 ms for 10 min under full monitoring load, CTL-R05). Also on the bench: whether `pmc` (ClockStatus) can reach `/var/run/ptp4l` as user `vlt` — `pmc` binds its own socket under `/var/run`; same open point for the camera unit.
+- **Open (Director):** the owner of `deploy/` is still to be named before S8 (§12); this slice is the control team's part, done at the sponsor's request (2026-12-10). `deployment.md` and README updated.
+- **Tests:** 268 run, OK with 1 expected failure (≈ 63 s), `python3 -m unittest discover -s src -t src -p "test_*.py"`.
 
 ## 14. Synthesis Gap Analysis
 

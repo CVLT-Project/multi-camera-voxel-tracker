@@ -1,0 +1,22 @@
+[Unit]
+Description=VLT Control Node (PTP grandmaster host)
+After=ptp4l.service network-online.target
+Wants=ptp4l.service
+
+[Service]
+Type=simple
+User=vlt
+Group=vlt
+SupplementaryGroups=gpio
+WorkingDirectory=/opt/vlt/multi-camera-voxel-tracker/src
+Environment=PYTHONPATH=/opt/vlt/multi-camera-voxel-tracker/src
+LogsDirectory=vlt
+StateDirectory=vlt
+ExecStart=/usr/bin/python3 -m control.control_node --config /opt/vlt/multi-camera-voxel-tracker/src/config/config.toml --marker-map /opt/vlt/multi-camera-voxel-tracker/src/config/marker_map_400mm.json --profile /opt/vlt/multi-camera-voxel-tracker/src/config/camera_profile.json --log-dir /var/log/vlt --galvo-calibration /var/lib/vlt/galvo_calibration.json
+Restart=always
+RestartSec=2
+LimitRTPRIO=99
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target
