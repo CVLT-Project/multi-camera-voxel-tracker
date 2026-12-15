@@ -88,6 +88,9 @@ class ServiceDirectories(unittest.TestCase):
             with self.subTest(unit=unit, dir="/run/vlt"):
                 # ClockStatus binds pmc's socket in $RUNTIME_DIRECTORY (pmc's default is root-only)
                 self.assertIn("RuntimeDirectory=vlt", text.splitlines())
+            with self.subTest(unit=unit, env="LG_WD"):
+                # lgpio writes its notify pipes to LG_WD; the working directory belongs to root
+                self.assertIn("Environment=LG_WD=/run/vlt", text.splitlines())
 
 
 class SetupScript(unittest.TestCase):
