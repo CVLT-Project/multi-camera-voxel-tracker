@@ -25,7 +25,9 @@ the ball. A measurement not complete within `MEASURE_TIMEOUT_NS` is lost.
 
 Arming check: the 3 points of §11.5 through the current model, a point whose beam would pass the
 ball is replaced by the nearest grid point on the same panel; ≤ 250 ms each (first located spot
-after settle), each spot within `CHECK_TOLERANCE_MM`, ≤ 1 s in total.
+after settle), each spot within `CHECK_TOLERANCE_MM`, ≤ 1 s in total. The outcome reports every
+point's offset; in the configuration *aiming measurement* (v11, ADR-VLT-029) an offset above the
+tolerance does not fail the check — an unmeasured point still does.
 """
 
 from __future__ import annotations
@@ -66,6 +68,7 @@ class ScanOutcome(NamedTuple):
     reason: str | None
     model: GalvoModel | None
     residual_mm: Mm | None
+    check_offsets_mm: tuple[Mm | None, ...] = ()     # v11: arming check only, None = not measured
 
 
 class ScanPhase(Enum):
@@ -112,6 +115,7 @@ class GalvoCalibration:
         self._lead_ns = int(config.get("placement_lead_ms") * MS)
         self._max_rms = config.get("galvo_fit_max_residual_mm")
         self._radius = config.get("ball_radius_mm")
+        self._measuring = bool(config.get("aiming_measurement"))         # v11, ADR-VLT-029
         self.phase = ScanPhase.IDLE
         self._reset()
 
@@ -186,6 +190,7 @@ class GalvoCalibration:
                 p = alt[0]
             self._check_targets.append(p)
         self._check_i, self._check_err = 0, 0.0
+        self._check_offsets: list[Mm] = []
         if self._check_targets:
             self._set(t, self.model.command(self._check_targets[0]))
 
@@ -258,8 +263,13 @@ class GalvoCalibration:
         self.points.append((self._cmd, spot))
 
     def _fail(self, reason: str) -> tuple[None, ScanOutcome]:
+        offsets = self._offsets() if self.phase is ScanPhase.CHECK else ()
         self.phase, self._cmd = ScanPhase.IDLE, None
-        return None, ScanOutcome(False, reason, self.model, self.rms)
+        return None, ScanOutcome(False, reason, self.model, self.rms, offsets)
+
+    def _offsets(self) -> tuple[Mm | None, ...]:
+        """Offset of every check point; None for the points not measured."""
+        return tuple(self._check_offsets) + (None,) * (len(self._check_targets) - len(self._check_offsets))
 
     # -- step --------------------------------------------------------------------------------
     def step(self, t: Ns, spot: Vec3 | None, spot_cameras: int, t_spot: Ns | None, ball: Vec3 | None,
@@ -420,12 +430,13 @@ class GalvoCalibration:
         p = self._check_targets[self._check_i]
         err = math.dist(m, p)
         self._check_err = max(self._check_err, err)
-        if err > CHECK_TOLERANCE_MM:
+        self._check_offsets.append(err)
+        if err > CHECK_TOLERANCE_MM and not self._measuring:
             return self._fail("check_error")
         self._check_i += 1
         if self._check_i >= len(self._check_targets):
             self.phase, self._cmd = ScanPhase.IDLE, None
-            return None, ScanOutcome(True, None, self.model, self._check_err)
+            return None, ScanOutcome(True, None, self.model, self._check_err, self._offsets())
         assert self.model is not None
         self._set(t, self.model.command(self._check_targets[self._check_i]))
         return self._cmd, None

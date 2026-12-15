@@ -66,6 +66,10 @@ class MessageCodecTest(unittest.TestCase):
             "extra field": (fx.raw(fx.TARGET, extra=1), Target, "field"),
             "NaN": (fx.raw(fx.TARGET).replace(b'"x":0.2134', b'"x":NaN'), Target, "non_finite"),
             "Infinity": (fx.raw(fx.OBSERVATION).replace(b'"u":312.4', b'"u":Infinity'), Observation, "non_finite"),
+            "float beyond range": (fx.raw(fx.OBSERVATION).replace(b'"u":312.4', b'"u":1e999'), Observation,
+                                   "non_finite"),
+            "NaN in a non-object": (b"[NaN]", Target, "format"),
+            "int beyond float range": (fx.raw(fx.OBSERVATION, analogue_gain=10**400), Observation, "field"),
             "unknown camera": (fx.raw(fx.OBSERVATION, camera_id=3), Observation, "sender"),
             "unknown node": (fx.raw(fx.MONITOR_STATUS, node="laptop"), MonitorMessage, "sender"),
             "seq > uint32": (fx.raw(fx.TARGET, seq=2**32), Target, "field"),
@@ -80,6 +84,24 @@ class MessageCodecTest(unittest.TestCase):
         for name, (data, expected, reason) in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.codec.decode(data, expected), Rejected(reason))
+
+    def test_known_ids_still_checked(self) -> None:
+        """The codec remembers validated IDs (Pi timing, 2026-12-15); a bad ID is refused before and after."""
+        good = fx.raw(fx.OBSERVATION)
+        for _ in range(2):
+            self.assertIsInstance(self.codec.decode(good, Observation), Observation)
+        sid = fx.OBSERVATION["session_id"]
+        for bad in (sid.upper(), sid[:-1], sid + "0", 12345):
+            with self.subTest(bad):
+                self.assertEqual(self.codec.decode(fx.raw(fx.OBSERVATION, session_id=bad), Observation),
+                                 Rejected("field"))
+        setup64 = fx.OBSERVATION["setup_revision"]
+        self.assertEqual(self.codec.decode(fx.raw(fx.OBSERVATION, session_id=setup64), Observation),
+                         Rejected("field"))                       # a known 64-hex ID is no session ID
+        for i in range(200):                                      # many sessions: the cache stays bounded
+            self.codec.decode(fx.raw(fx.OBSERVATION, session_id=f"{i:032x}"), Observation)
+        self.assertLessEqual(len(self.codec._ids32), 64)          # noqa: SLF001
+        self.assertIsInstance(self.codec.decode(good, Observation), Observation)
 
     def test_decode_never_raises(self) -> None:
         for data in (b"", b"null", b"1", b'"s"', b"{}", b'{"type": null}', None, "str"):

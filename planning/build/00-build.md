@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 80
+revision: 83
 created: 2026-11-02T15:27
-updated: 2026-12-10T12:00
+updated: 2026-12-15T20:30
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -29,14 +29,14 @@ register: —
 
 | Code | Title | Path | Field of application | Concept version | Status |
 | --- | --- | --- | --- | --- | --- |
-| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.10 | in_progress |
+| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.11 | in_progress |
 
 ## Feature VLT — Voxel Camera with Laser Tracking
 
 | Stage | Skill | File | Status | Current revision | Started | Finished | Minutes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
-| 2 | concept | VLT/20-concept.v10.md (v9: VLT/20-concept.v9.md@2, v8: VLT/20-concept.v8.md@4, v7: VLT/20-concept.v7.md@2, v6: VLT/20-concept.v6.md@2, v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
+| 2 | concept | VLT/20-concept.v11.md (v10: VLT/20-concept.v10.md@1, v9: VLT/20-concept.v9.md@2, v8: VLT/20-concept.v8.md@4, v7: VLT/20-concept.v7.md@2, v6: VLT/20-concept.v6.md@2, v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
 | 3 | synthesis | VLT/30-synthesis.md | in_progress | 15 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
@@ -152,6 +152,9 @@ register: —
 | 2026-12-09 22:45 | VLT | concept | accepted | the sponsor accepted v9 (chat): `VLT/20-concept.v9.md` rev 2, status done, current concept version 0.9 — monitor part 2 written in; S7 part 2 code on PR #35 now matches the concept. Still open from the control node: D-42 keys (F-VLT-7 thresholds), D-50 scan-failure counter text vs F-VLT-13. |
 | 2026-12-10 12:00 | VLT | concept | accepted | the sponsor accepted v10 (chat): `VLT/20-concept.v10.md` rev 1, status done, current concept version 0.10 — the chain statistics' `end_to_end` covers the whole T1 chain: new stages `frame_wait` (measured interval to the previous frame of the same camera, 13 ms) and `mirror_settle` (1 ms from the budget), compared with the unchanged 45 ms; v9 compared exposure → applied with 45 ms and hid up to 14 ms. New per-update check `frame_wait` > 13 ms. Code follows on branch `vlt/chain-frame-wait` (from main). |
 | 2026-12-10 12:30 | VLT | synthesis | slice done | v10: chain statistics over the whole T1 chain — `frame_wait` from the measured frame interval, `mirror_settle` 1 ms, end to end against 45 ms; `frame_wait` > 13 ms check (D-72). 261 tests green. Synthesis rev 22 |
+| 2026-12-15 19:00 | VLT | concept | redo (draft) | concept v11 (version 0.11, rev 1, `status: in_progress`) drafted from v10@1 on the user's request: test configuration *aiming measurement* (key `aiming_measurement`, `profile = test` only) so the aiming error can be measured with the laser on — T6 (F-VLT-26) and the 5 mm arming-check tolerance (F-VLT-31) logged instead of acted on; T3, F-VLT-42, ball loss, latch, kill switch, galvo scan and the galvo node unchanged; NF-VLT-2: only under the laser-safety procedure. ADR-VLT-029 (proposed), CONTEXT rev 23. Also records code drift: EffectSupervisor ignores the v8 keys `aiming_error_max_mm`, `aiming_error_persist_ms`, `effect_watchdog_ms`. Waiting for the sponsor's acceptance; v10@1 stays current; nothing committed |
+| 2026-12-15 19:30 | VLT | concept | accepted | the sponsor accepted v11 (chat): `VLT/20-concept.v11.md` rev 2, status done, current concept version 0.11 — test configuration *aiming measurement* (ADR-VLT-029 accepted, CONTEXT rev 24). Code follows on branch `vlt/aiming-measurement` (from origin/main): Config key, EffectSupervisor (v8 keys + T6 logged), GalvoCalibration (check offsets), ControlNode, PlausibilityChecker. Concept committed before the code (RULES §6) |
+| 2026-12-15 20:30 | VLT | synthesis | slice done | v11 aiming measurement: Config key, EffectSupervisor on the v8 keys with T6 logged instead of alarmed, GalvoCalibration check offsets, ControlNode events, PlausibilityChecker (D-73). 273 tests green. Synthesis rev 25 |
 
 ## Open items for the Director
 

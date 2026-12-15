@@ -219,6 +219,9 @@ class PlausibilityChecker:
         tracking must bring the control node's `alarm` (aiming_error)."""
         p = msg.payload
         err = p.get("aiming_error_mm")
+        if p.get("configuration") == "aiming_measurement":                   # v11: T6 is no alarm there
+            self._aim_since, self._aim_alarm, self._aim_flagged = None, False, False
+            return []
         if p.get("mode") != "TRACKING" or (err is not None and err <= self._aim_limit):
             self._aim_since, self._aim_alarm, self._aim_flagged = None, False, False
             return []
