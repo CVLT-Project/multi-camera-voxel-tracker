@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 80
+revision: 81
 created: 2026-11-02T15:27
-updated: 2026-12-10T12:00
+updated: 2026-12-15T15:00
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -152,6 +152,7 @@ register: —
 | 2026-12-09 22:45 | VLT | concept | accepted | the sponsor accepted v9 (chat): `VLT/20-concept.v9.md` rev 2, status done, current concept version 0.9 — monitor part 2 written in; S7 part 2 code on PR #35 now matches the concept. Still open from the control node: D-42 keys (F-VLT-7 thresholds), D-50 scan-failure counter text vs F-VLT-13. |
 | 2026-12-10 12:00 | VLT | concept | accepted | the sponsor accepted v10 (chat): `VLT/20-concept.v10.md` rev 1, status done, current concept version 0.10 — the chain statistics' `end_to_end` covers the whole T1 chain: new stages `frame_wait` (measured interval to the previous frame of the same camera, 13 ms) and `mirror_settle` (1 ms from the budget), compared with the unchanged 45 ms; v9 compared exposure → applied with 45 ms and hid up to 14 ms. New per-update check `frame_wait` > 13 ms. Code follows on branch `vlt/chain-frame-wait` (from main). |
 | 2026-12-10 12:30 | VLT | synthesis | slice done | v10: chain statistics over the whole T1 chain — `frame_wait` from the measured frame interval, `mirror_settle` 1 ms, end to end against 45 ms; `frame_wait` > 13 ms check (D-72). 261 tests green. Synthesis rev 22 |
+| 2026-12-15 15:00 | VLT | synthesis | user decision | target OS of every Pi node is Raspberry Pi OS Lite 64-bit Trixie (Debian 13, Python 3.13), the same release on all nodes; D-12 changed from Bookworm. Deployment on branch `fix/deployment`: static address plan `deploy/network.toml` (NF-VLT-28), node configuration `/etc/vlt/config.toml`, setup online once per node, README updated. Synthesis rev 25, deployment.md rev 7 |
 
 ## Open items for the Director
 

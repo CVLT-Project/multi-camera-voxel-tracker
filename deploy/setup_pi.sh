@@ -138,7 +138,7 @@ systemctl enable "$UNIT"
 echo "[8/8] Static address on eth0 (NF-VLT-28: no gateway, no DNS, no default route)..."
 NODE_IP="$(cd "$PKG_DIR" && python3 -m tools.node_config --network "$NETWORK_PLAN" --ip "$NODE")"
 if systemctl is-active --quiet NetworkManager; then
-  # Raspberry Pi OS Bookworm. Own profile, the DHCP profiles on eth0 stop connecting automatically.
+  # Raspberry Pi OS Trixie (D-12) and Bookworm. Own profile, the DHCP profiles on eth0 stop connecting automatically.
   nmcli -t -f NAME,DEVICE,TYPE connection show | while IFS=: read -r name _ type; do
     if [[ "$type" == "802-3-ethernet" && "$name" != "vlt-eth0" ]]; then
       nmcli connection modify "$name" connection.autoconnect no

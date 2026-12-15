@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 24
+revision: 25
 created: 2026-12-05T10:03
-updated: 2026-12-10T15:00
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), VLT/20-concept.v9.md@2 (version 0.9), VLT/20-concept.v10.md@1 (version 0.10), CONTEXT.md, decisions/, test_tooling.md@11, deployment.md@4
+updated: 2026-12-15T15:00
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), VLT/20-concept.v9.md@2 (version 0.9), VLT/20-concept.v10.md@1 (version 0.10), CONTEXT.md, decisions/, test_tooling.md@11, deployment.md@7
 feature: VLT
 git: yes
 ---
@@ -39,7 +39,7 @@ _Scope of revision 8: the control node core of S1 on branch `vlt/initial_control
 | D-9 | Clock counters for F-VLT-37 | `NodeHealth` reads the frequency correction through `adjtimex` (ctypes, Linux) and counts shared-clock steps from the shared-minus-monotonic difference (step = change > 1 ms between two samples). | F-VLT-37 asks for "stepped or stopped since start"; §10 lists the clock counters. |
 | D-10 | TracePin for `RtLoop` | `RtLoop` takes an optional `trace_pin` argument and calls `second_mark()` at the first slot of every full shared-clock second. `TracePin` belongs to the laser team; until it exists, tests pass a recording fake with the §11 interface. | §11 TracePin: "called by RtLoop". |
 | D-11 | Test runner | Python standard library `unittest`, no installs. | No test runner exists yet (`test_tooling.md`). Same runner as the camera team, so the suites can merge. |
-| D-12 | Python version | Code runs on Python ≥ 3.11 (Raspberry Pi OS Bookworm, `tomllib`). | Target OS from §6. |
+| D-12 | Python version and target OS | Code runs on Python ≥ 3.11 (`tomllib`). Every Pi node runs **Raspberry Pi OS Lite 64-bit, Trixie** (Debian 13, Python 3.13), the same release on all nodes (changed 2026-12-15, user decision; was Bookworm). | Target OS from §6. Trixie: the galvo node already runs it, its NumPy 2 / OpenCV 4.10 are closer to the development environment (Python 3.14, NumPy 2.5) than Bookworm's NumPy 1.24 / OpenCV 4.6, and Bookworm is the legacy release. One release on all nodes keeps setup (`deploy/setup_pi.sh`) and the optional offline packages identical. Lite: NF-VLT-28 (no desktop). |
 | D-13 | Receiving several message types on one port (monitoring laptop) | `MessageCodec.decode(data, expected=None)` decodes by the `type` field; the node loops keep the strict `expected` form. | MonitorMessages and the mirror stream arrive on one port at the laptop (§11 MonitorLink); added 2026-12-05 after the user's question about the monitor. |
 | D-14 | A late datagram from before a sender's restart | `SequenceTracker` remembers the last 8 sessions a sender has left; a datagram of such a session is `OLDER`, not a new session. | F-VLT-23: "messages from before the sender's restart" can't update the accepted state. Without it, a late old-session datagram replaced the newer one (found while writing `test_restart_is_reported`). |
 | D-15 | Keys that are not part of `setup_revision` | Shared keys that change no measured or derived data are excluded from the hash: `dry_run`, `record_session`, `monitor_host`, `monitor_image_rate_hz`, `monitor_image_size`, `store_images`, `log_max_mb`, `addresses`, `ports`. | Otherwise a different laptop address or switching recording on would invalidate stored calibrations (galvo calibration file, F-VLT-24). |

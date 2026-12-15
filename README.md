@@ -117,8 +117,10 @@ Every program prints all its options with `--help`. The most useful ones:
   [`src/camera/README.md`](src/camera/README.md) §3.
 
 All nodes read one installation file, [`src/config/config.toml`](src/config/config.toml)
-(`--config` to use another). It ships with loopback addresses for the hardware-free runs; for the
-real installation set the static node addresses under `[addresses]` and `monitor_host`. Ports
+(`--config` to use another). It keeps loopback addresses for the hardware-free runs. The static
+addresses of the real installation are in [`deploy/network.toml`](deploy/network.toml); on a Pi,
+`setup_pi.sh` writes the configuration with them to `/etc/vlt/config.toml`, which the services
+read. Ports
 default to `planning/build/VLT/port-map.md` (observation 5010, calibration 5011, target 5020,
 galvo status 5030, monitor 5040).
 
@@ -128,30 +130,53 @@ pushes to `monitor_host`.
 ## Running on the hardware
 
 Camera nodes and the control node are Raspberry Pi 3 Model B+ (cameras with the IMX219),
-synchronised by PTP on an isolated switch. The control node is the PTP grandmaster; the camera
-nodes are its slaves.
+synchronised by PTP on an isolated switch without internet. The control node is the PTP
+grandmaster; the camera nodes are its slaves.
+
+| Node | camera0 | camera1 | camera2 | control | galvo | monitoring laptop |
+| --- | --- | --- | --- | --- | --- | --- |
+| Address (`192.168.50.0/24`) | .10 | .11 | .12 | .20 | .30 | .100 |
+
+Set up each Pi once, with internet (any network or a phone hotspot), then move it to the switch:
+
+1. Flash **Raspberry Pi OS Lite (64-bit), Trixie** with Raspberry Pi Imager: hostname, user,
+   SSH with public-key authentication only, no Wi-Fi.
+2. On the Pi, with internet:
 
 ```bash
-# on each Pi, as root, with the repo cloned to /opt/vlt/multi-camera-voxel-tracker
-sudo ./deploy/setup_pi.sh control             # control node; optional 2nd argument: repo directory
-sudo ./deploy/setup_pi.sh <0|1|2>             # camera node
-sudo systemctl start vlt-control              # or vlt-camera@<0|1|2>
+sudo apt-get update && sudo apt-get install -y git
+sudo git clone --branch main https://github.com/CVLT-Project/multi-camera-voxel-tracker.git /opt/vlt/multi-camera-voxel-tracker
+sudo /opt/vlt/multi-camera-voxel-tracker/deploy/setup_pi.sh <0|1|2|control>   # camera id or control
+sudo reboot                                   # static address from deploy/network.toml, no internet from now on
+```
+
+3. Connect it to the switch. The laptop needs `192.168.50.100` on its Ethernet adapter (admin
+   PowerShell: `New-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.50.100 -PrefixLength 24`),
+   then `ssh <user>@192.168.50.10` (camera0) and so on.
+
+On the switch:
+
+```bash
+sudo systemctl start vlt-control              # or vlt-camera@<0|1|2>; both also start at boot
 journalctl -u vlt-control -f                  # follow the log
 sudo pmc -u -b 0 'GET PORT_DATA_SET'          # PTP port state: MASTER on the control node, SLAVE on the cameras
 sudo pmc -u -b 0 'GET TIME_STATUS_NP'         # on a camera: master_offset (ns) to the grandmaster
 ```
 
-`setup_pi.sh` installs the OS packages (OpenCV, NumPy, gpiozero, linuxptp; picamera2 on camera
-nodes), disables NTP, Wi-Fi and Bluetooth, installs `ptp4l` as grandmaster (`control`) or slave
-(`0|1|2`), creates the service user `vlt`, installs the `vlt` package and enables
+`setup_pi.sh` installs the OS packages online with apt (OpenCV, NumPy, gpiozero, pip, linuxptp,
+git; picamera2 on camera nodes; or offline from `deploy/packages/`, see `deployment.md`), disables
+NTP, Wi-Fi and Bluetooth, installs `ptp4l` as grandmaster (`control`) or slave (`0|1|2`), creates
+the service user `vlt`, installs the `vlt` package, writes `/etc/vlt/config.toml`, enables
 `vlt-control.service` or `vlt-camera@<id>.service` (logs in `/var/log/vlt`; the control node
-keeps the galvo calibration in `/var/lib/vlt`). Start the control node's `ptp4l` first or at the
-same time; the cameras report *not synced* until it runs. The script can be run again;
-`systemctl disable` reverts the service.
+keeps the galvo calibration in `/var/lib/vlt`) and sets the node's static address on `eth0`
+(after the reboot; no gateway). Start the control node's `ptp4l` first or at the same time; the
+cameras report *not synced* until it runs. The script can be run again, offline once the packages
+are installed (rerun it after changing `config.toml` or `network.toml`); `systemctl disable`
+reverts the service.
 
 The physical setup (cube, camera mounts, printing and measuring the markers, trace pin) is described
 in [`src/camera/README.md`](src/camera/README.md) §4. Provisioning of the galvo node is not
-scripted yet.
+scripted yet; it needs `192.168.50.30` on its Ethernet port.
 
 ## Reference
 
