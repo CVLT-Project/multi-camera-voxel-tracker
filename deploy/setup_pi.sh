@@ -5,8 +5,10 @@
 # Control node: ptp4l as grandmaster (ADR-VLT-002), vlt-control.service.
 # Both: node configuration /etc/vlt/config.toml and a static eth0 address from deploy/network.toml
 # (NF-VLT-28). The address takes effect at the next reboot, so an SSH session over the old address
-# survives the run. Packages come from the internet: run the script before moving the Pi to the
-# isolated switch, which has no gateway.
+# survives the run.
+# Works offline: the nodes have no internet (NF-VLT-28). OS packages come from
+# deploy/packages/<camera|control>/ (filled by deploy/fetch_packages.sh on a Pi with internet, then
+# copied over); packages that are already installed are not needed there. pip installs src/ offline.
 set -euo pipefail
 
 ROLE="${1:-}"
@@ -15,19 +17,20 @@ if [[ ! "$ROLE" =~ ^([012]|control)$ ]]; then
   exit 1
 fi
 
-REPO_DIR="${2:-/opt/vlt/multi-camera-voxel-tracker}"
+# Absolute paths: apt-get takes a local .deb only as an absolute or ./ path.
+REPO_DIR="$(realpath "${2:-/opt/vlt/multi-camera-voxel-tracker}")"
 PKG_DIR="$REPO_DIR/src"
 DEPLOY_DIR="$REPO_DIR/deploy"
 
 if [[ "$ROLE" == control ]]; then
-  CAMERA_PKGS=()
+  PKG_ROLE="control"
   PTP_CONF="ptp4l-master.conf"
   PTP_DESC="IEEE 1588 PTP Grandmaster (software timestamping)"
   UNIT="vlt-control.service"
   UNIT_FILE="vlt-control.service"
   NODE="control"
 else
-  CAMERA_PKGS=(python3-picamera2)
+  PKG_ROLE="camera"
   PTP_CONF="ptp4l-slave.conf"
   PTP_DESC="IEEE 1588 PTP Slave (software timestamping)"
   UNIT="vlt-camera@${ROLE}.service"
@@ -36,16 +39,44 @@ else
 fi
 NETWORK_PLAN="$DEPLOY_DIR/network.toml"
 NODE_CONFIG="/etc/vlt/config.toml"
+LOCAL_PKGS="$(realpath -m "${VLT_PACKAGES:-$DEPLOY_DIR/packages/$PKG_ROLE}")"
+# shellcheck source=packages.sh
+source "$DEPLOY_DIR/packages.sh"
+mapfile -t PKGS < <(role_packages "$PKG_ROLE")
 
-echo "[1/8] Installing OS packages (OpenCV, NumPy, linuxptp, gpiozero${CAMERA_PKGS:+, picamera2})..."
-apt-get update
-apt-get install -y --no-install-recommends \
-  "${CAMERA_PKGS[@]}" \
-  python3-opencv \
-  python3-numpy \
-  python3-gpiozero \
-  python3-pip \
-  linuxptp
+missing_packages() {
+  local p
+  for p in "${PKGS[@]}"; do
+    dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"
+  done
+}
+
+echo "[1/8] Installing OS packages offline (${PKGS[*]})..."
+mapfile -t MISSING < <(missing_packages)
+if (( ${#MISSING[@]} == 0 )); then
+  echo "  all installed already"
+else
+  shopt -s nullglob
+  DEBS=("$LOCAL_PKGS"/*.deb)
+  shopt -u nullglob
+  if (( ${#DEBS[@]} == 0 )); then
+    echo "Missing packages: ${MISSING[*]}, and no .deb files in $LOCAL_PKGS." >&2
+    echo "Run deploy/fetch_packages.sh on a Pi with internet and copy its output to $DEPLOY_DIR/packages/." >&2
+    exit 1
+  fi
+  . /etc/os-release
+  HERE="$PRETTY_NAME $(dpkg --print-architecture)"
+  if [[ -f "$LOCAL_PKGS/SOURCE" && "$(cat "$LOCAL_PKGS/SOURCE")" != "$HERE" ]]; then
+    echo "  warning: packages fetched on '$(cat "$LOCAL_PKGS/SOURCE")', this node is '$HERE'" >&2
+  fi
+  # --no-download: never touch the network; a dependency missing from $LOCAL_PKGS stops here.
+  apt-get install -y --no-install-recommends --no-download "${DEBS[@]}"
+  mapfile -t MISSING < <(missing_packages)
+  if (( ${#MISSING[@]} > 0 )); then
+    echo "Still missing after the offline install: ${MISSING[*]}" >&2
+    exit 1
+  fi
+fi
 
 echo "[2/8] Disabling NTP, Wi-Fi, and Bluetooth per NF-VLT-28..."
 systemctl disable --now systemd-timesyncd 2>/dev/null || true

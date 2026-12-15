@@ -1,2 +1,5 @@
 logs/
 data/
+
+# Offline OS packages for the nodes (deploy/fetch_packages.sh), copied to the Pis, not versioned
+deploy/packages/
