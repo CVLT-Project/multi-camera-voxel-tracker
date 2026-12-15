@@ -137,7 +137,8 @@ grandmaster; the camera nodes are its slaves.
 | --- | --- | --- | --- | --- | --- | --- |
 | Address (`192.168.50.0/24`) | .10 | .11 | .12 | .20 | .30 | .100 |
 
-Set up each Pi once, with internet (any network or a phone hotspot), then move it to the switch:
+Set up each Pi once, by Ethernet cable on a network with internet (e.g. a home router; Wi-Fi is never
+used on a node), then move it to the switch:
 
 1. Flash **Raspberry Pi OS Lite (64-bit), Trixie** with Raspberry Pi Imager: hostname, user,
    SSH with password authentication, no Wi-Fi. Before the acceptance runs every node must be
@@ -167,7 +168,7 @@ sudo pmc -u -b 0 'GET TIME_STATUS_NP'         # on a camera: master_offset (ns) 
 
 `setup_pi.sh` installs the OS packages online with apt (OpenCV, NumPy, gpiozero, pip, linuxptp,
 git; picamera2 on camera nodes; or offline from `deploy/packages/`, see `deployment.md`), disables
-NTP, Wi-Fi and Bluetooth, installs `ptp4l` as grandmaster (`control`) or slave (`0|1|2`), creates
+NTP, Wi-Fi and Bluetooth for good (firmware overlays `disable-wifi`/`disable-bt`, no Wi-Fi profiles), installs `ptp4l` as grandmaster (`control`) or slave (`0|1|2`), creates
 the service user `vlt`, installs the `vlt` package, writes `/etc/vlt/config.toml`, enables
 `vlt-control.service` or `vlt-camera@<id>.service` (logs in `/var/log/vlt`; the control node
 keeps the galvo calibration in `/var/lib/vlt`) and sets the node's static address on `eth0`

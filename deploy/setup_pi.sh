@@ -88,7 +88,34 @@ systemctl disable --now systemd-timesyncd 2>/dev/null || true
 systemctl disable --now ntp 2>/dev/null || true
 systemctl disable --now wpa_supplicant 2>/dev/null || true
 systemctl disable --now bluetooth 2>/dev/null || true
+systemctl disable --now hciuart 2>/dev/null || true
 rfkill block wifi bluetooth 2>/dev/null || true
+# Wi-Fi is never used on a node (setup runs over Ethernet), so it stays off for good: the firmware
+# switches the radios off from the next boot, NetworkManager keeps Wi-Fi off, and no Wi-Fi profile
+# is left that could connect and bring a default route.
+BOOT_CONFIG=/boot/firmware/config.txt
+[[ -f "$BOOT_CONFIG" ]] || BOOT_CONFIG=/boot/config.txt
+if [[ -f "$BOOT_CONFIG" ]]; then
+  sed -i '/^# vlt-radio-begin/,/^# vlt-radio-end/d' "$BOOT_CONFIG"
+  cat >>"$BOOT_CONFIG" <<'BOOT_EOF'
+# vlt-radio-begin (deploy/setup_pi.sh, NF-VLT-28: no Wi-Fi, no Bluetooth)
+[all]
+dtoverlay=disable-wifi
+dtoverlay=disable-bt
+# vlt-radio-end
+BOOT_EOF
+else
+  echo "  warning: no config.txt found, Wi-Fi and Bluetooth are only blocked by rfkill" >&2
+fi
+if command -v nmcli >/dev/null 2>&1; then
+  nmcli radio wifi off 2>/dev/null || true
+  nmcli -t -f NAME,TYPE connection show | while IFS=: read -r name type; do
+    if [[ "$type" == "802-11-wireless" ]]; then
+      nmcli connection delete "$name" >/dev/null
+      echo "  removed Wi-Fi profile $name"
+    fi
+  done
+fi
 
 echo "[3/8] Installing ptp4l configuration ($PTP_CONF)..."
 install -d /etc/linuxptp
