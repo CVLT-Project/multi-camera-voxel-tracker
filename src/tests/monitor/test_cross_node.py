@@ -127,6 +127,13 @@ class CheckerTest(unittest.TestCase):
                 self.c.feed("control", mon("control", "event", {"name": "alarm", "t_mono_ns": "1",
                                                                 "reason": "aiming_error", "details": {}}), T)
         self.assertEqual(out, [])                                    # alarm came at 500 ms: agrees
+        self.c.feed("control", status(50, 10.0), T)                  # episode over
+        out = []                                                     # v11: aiming measurement, no T6 alarm due
+        for i in range(60, 74):
+            out += self.c.feed("control", mon("control", "status", {"mode": "TRACKING", "aiming_error_mm": 60.0,
+                                                                    "configuration": "aiming_measurement"},
+                                              t_ns=T_EXP + i * 50 * MS), T)
+        self.assertEqual(out, [])
 
 
 class LossTest(unittest.TestCase):

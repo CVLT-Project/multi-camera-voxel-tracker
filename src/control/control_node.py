@@ -109,7 +109,10 @@ class ControlNode:
         self.builder = TargetBuilder(config, session_id, self.setup_revision, clock)
         self.builder.model = self.galvo_model
         self._horizon_ns = int(config.get("prediction_horizon_max_ms") * 1e6)
-        self._configuration = _CONFIGURATION[config.get("dry_run")]
+        self._measuring = bool(config.get("aiming_measurement"))                # v11, ADR-VLT-029
+        self._configuration = "aiming_measurement" if self._measuring else _CONFIGURATION[config.get("dry_run")]
+        self._aim_persist_ms = float(config.get("aiming_error_persist_ms"))
+        self._aim_reported = False
         self._recording = bool(config.get("record_session"))
         self._t_source: Ns | None = None
         self._epoch_seen = 0
@@ -177,6 +180,11 @@ class ControlNode:
         self._effect_events(effect)
         _, outcome = self.calibration.step(t_slot, effect.spot, effect.spot_cameras, effect.t_spot,
                                            None if fix is None else fix.position, self.effect.laser_on)
+        if outcome is not None and outcome.check_offsets_mm:                    # arming check (v11)
+            self.counts["check_point_offset"] += 1
+            self._event("check_point_offset", outcome.reason,
+                        {"ok": outcome.ok, "offsets_mm": [None if o is None else round(o, 2)
+                                                          for o in outcome.check_offsets_mm]})
         t_place = self.builder.place_time(t_slot)
         k = self.predictor.predict(t_place)
         ball_state = (k is not None and self._t_source is not None
@@ -297,6 +305,18 @@ class ControlNode:
             self._event("effect_watchdog_expired", "no measurable spot for 500 ms",
                         {"origin_ns": str(self.effect.watchdog_origin_ns)})
         self._watchdog_reported = effect.watchdog_expired
+        # v11, ADR-VLT-029: in aiming measurement, T6 is logged once per episode instead of raised
+        exceeded = (self._measuring and effect.aim_exceeded_ms is not None
+                    and effect.aim_exceeded_ms >= self._aim_persist_ms)
+        if exceeded and not self._aim_reported:
+            self.counts["aiming_error_exceeded"] += 1
+            self._event("aiming_error_exceeded", "T6 in aiming measurement",
+                        {"aiming_error_mm": None if effect.aiming_error_mm is None else round(effect.aiming_error_mm, 2),
+                         "duration_ms": round(effect.aim_exceeded_ms, 1)})
+        if effect.aim_exceeded_ms is None:
+            self._aim_reported = False
+        elif exceeded:
+            self._aim_reported = True
 
     def _score(self, t_slot: Ns, k: Kinematic | None, effect: Effect, decision: Decision) -> None:
         """RunScorer per slot (F-VLT-7): run_start / run_end events and the run_result (ADR-VLT-006)."""

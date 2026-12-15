@@ -124,6 +124,16 @@ class ConfigTest(unittest.TestCase):
                 data["profile"] = "test"
                 Config.parse(data, "control")               # allowed outside the demo
 
+    def test_aiming_measurement(self) -> None:  # v11, ADR-VLT-029
+        self.assertFalse(Config.parse(raw(), "control").get("aiming_measurement"))
+        data = raw()
+        data["aiming_measurement"] = True                     # demo profile: refused
+        self.assertConfigError(data, "control", "aiming_measurement")
+        data["profile"] = "test"
+        self.assertTrue(Config.parse(data, "control").get("aiming_measurement"))
+        data["dry_run"] = "laser_disabled"                   # no spot without the laser: refused
+        self.assertConfigError(data, "control", "aiming_measurement")
+
     def test_node_sections(self) -> None:  # D-6
         data = raw()
         data["control"] = {"fusion_period_ms": 5.0}          # shared key in a node section
@@ -139,7 +149,7 @@ class ConfigTest(unittest.TestCase):
         items = [Config.load(VALID, n).setup_items() for n in sorted(NODES)]
         self.assertTrue(all(i == items[0] for i in items))
         for key in ("trace_pin", "kill_switch_gpio", "monitor_host", "addresses", "ports",
-                    "dry_run", "record_session", "store_images",
+                    "dry_run", "aiming_measurement", "record_session", "store_images",
                     "calibration_timeout_s", "calibration_announce_period_ms"):
             self.assertNotIn(key, items[0])
         self.assertIn("cube_size_mm", items[0])

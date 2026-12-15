@@ -207,6 +207,23 @@ class ArmingCheckTest(unittest.TestCase):
         out, _ = Loop(moved).run(cal, T0, max_s=2)
         self.assertFalse(out.ok)
         self.assertEqual(out.reason, "check_error")
+        self.assertGreater(out.check_offsets_mm[0], 5.0)                 # v11: offsets reported
+
+    def test_aiming_measurement_check(self) -> None:  # v11, ADR-VLT-029
+        moved = GalvoModel(self.truth.origin, self.truth.R, self.truth.scale,
+                           (self.truth.offset[0] + 0.004, self.truth.offset[1]), 10.0, CUBE)   # ≈ 14 mm
+        cfg = control_config(profile="test", aiming_measurement=True)
+        cal = GalvoCalibration(cfg, self.cube, self.model)
+        cal.start_check(T0, None)
+        out, _ = Loop(moved).run(cal, T0, max_s=2)
+        self.assertTrue(out.ok, out)                                     # offset > 5 mm does not refuse
+        self.assertEqual(len(out.check_offsets_mm), 3)
+        self.assertTrue(all(o > 5.0 for o in out.check_offsets_mm), out.check_offsets_mm)
+        cal = GalvoCalibration(cfg, self.cube, self.model)
+        cal.start_check(T0, None)
+        out, _ = Loop(self.truth, covered=True).run(cal, T0, max_s=2)
+        self.assertEqual((out.ok, out.reason), (False, "check_no_spot"))  # an unmeasured point still fails
+        self.assertEqual(out.check_offsets_mm, (None, None, None))
 
     def test_hidden_point_is_replaced(self) -> None:
         ray = self.model.beam(*self.model.command(CHECK_POINTS[0]))

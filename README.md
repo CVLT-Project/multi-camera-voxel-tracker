@@ -124,6 +124,18 @@ read. Ports
 default to `planning/build/VLT/port-map.md` (observation 5010, calibration 5011, target 5020,
 galvo status 5030, monitor 5040).
 
+Test configurations (set in `config.toml`, read at node start, shown on the dashboard):
+
+- `dry_run = "laser_disabled"` — the whole loop runs and the mirrors move, the laser stays off;
+  `dry_run = "galvo_disabled"` — tracking and monitoring only, mirrors at centre.
+- `aiming_measurement = true` (needs `profile = "test"` and `dry_run = "none"`) — measure the
+  aiming error with the laser on: an aiming error above `aiming_error_max_mm` for
+  `aiming_error_persist_ms` is logged (`aiming_error_exceeded`) instead of switching the laser off,
+  and an arming-check point more than 5 mm off is logged (`check_point_offset`) instead of refusing
+  arming. Spot outside the cube, lost spot, ball loss and the kill switch act as always. Use it only
+  under the team's laser-safety procedure (ADR-VLT-029). The aiming error of every update is in the
+  control node's `status` and, with `record_session = true`, in the session recording.
+
 To watch a single program on the dashboard, start the monitor first, then the program — every node
 pushes to `monitor_host`.
 

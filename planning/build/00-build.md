@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 84
+revision: 85
 created: 2026-11-02T15:27
-updated: 2026-12-15T15:00
+updated: 2026-12-15T21:00
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -29,14 +29,14 @@ register: —
 
 | Code | Title | Path | Field of application | Concept version | Status |
 | --- | --- | --- | --- | --- | --- |
-| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.10 | in_progress |
+| VLT | Voxel Camera with Laser Tracking | A | distributed real-time system (+ embedded, hardware) | 0.11 | in_progress |
 
 ## Feature VLT — Voxel Camera with Laser Tracking
 
 | Stage | Skill | File | Status | Current revision | Started | Finished | Minutes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | intake | VLT/10-intake.md | done | 2 | 2026-11-02T15:28 | 2026-11-02T16:03 | 31 |
-| 2 | concept | VLT/20-concept.v10.md (v9: VLT/20-concept.v9.md@2, v8: VLT/20-concept.v8.md@4, v7: VLT/20-concept.v7.md@2, v6: VLT/20-concept.v6.md@2, v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
+| 2 | concept | VLT/20-concept.v11.md (v10: VLT/20-concept.v10.md@1, v9: VLT/20-concept.v9.md@2, v8: VLT/20-concept.v8.md@4, v7: VLT/20-concept.v7.md@2, v6: VLT/20-concept.v6.md@2, v5: VLT/20-concept.v5.md@2, v4: VLT/20-concept.v4.md@2, v3: VLT/20-concept.v3.md@1, v2: VLT/20-concept.v2.md@1, v1: VLT/20-concept.md@35) | done | 2 | 2026-11-02T16:03 | 2026-11-19T12:30 | many sessions (see Open items) |
 | 3 | synthesis | VLT/30-synthesis.md | in_progress | 15 | 2026-12-05T10:03 | | |
 | 4 | rescue | VLT/40-rescue.md | open | — | | | on demand |
 
@@ -156,6 +156,10 @@ register: —
 | 2026-12-15 15:30 | VLT | Director | user decision | SSH on the Pi nodes with password login during setup and development; every node switches to key-only with `deploy/ssh_key_only.sh` before the acceptance runs (NF-VLT-10, ADR-VLT-014 unchanged). Open item added. deployment.md rev 8 |
 | 2026-12-15 16:00 | VLT | Director | user decision | Wi-Fi is never used on a node: setup runs by Ethernet on a network with internet (e.g. a home router); `setup_pi.sh` switches Wi-Fi and Bluetooth off for good (firmware overlays, NetworkManager radio off, Wi-Fi profiles deleted; NF-VLT-28). deployment.md rev 9 |
 | 2026-12-15 17:00 | VLT | synthesis | slice done | deployment on branch `fix/deployment`: static address plan, node configuration `/etc/vlt/config.toml`, online setup once per node, no automatic updates, Wi-Fi/Bluetooth off, key-only SSH script; `tools/node_config.py` with 6 tests. Hardware run on camera0 pending. Synthesis rev 26 |
+| 2026-12-15 19:00 | VLT | concept | redo (draft) | concept v11 (version 0.11, rev 1, `status: in_progress`) drafted from v10@1 on the user's request: test configuration *aiming measurement* (key `aiming_measurement`, `profile = test` only) so the aiming error can be measured with the laser on — T6 (F-VLT-26) and the 5 mm arming-check tolerance (F-VLT-31) logged instead of acted on; T3, F-VLT-42, ball loss, latch, kill switch, galvo scan and the galvo node unchanged; NF-VLT-2: only under the laser-safety procedure. ADR-VLT-029 (proposed), CONTEXT rev 23. Also records code drift: EffectSupervisor ignores the v8 keys `aiming_error_max_mm`, `aiming_error_persist_ms`, `effect_watchdog_ms`. Waiting for the sponsor's acceptance; v10@1 stays current; nothing committed |
+| 2026-12-15 19:30 | VLT | concept | accepted | the sponsor accepted v11 (chat): `VLT/20-concept.v11.md` rev 2, status done, current concept version 0.11 — test configuration *aiming measurement* (ADR-VLT-029 accepted, CONTEXT rev 24). Code follows on branch `vlt/aiming-measurement` (from origin/main): Config key, EffectSupervisor (v8 keys + T6 logged), GalvoCalibration (check offsets), ControlNode, PlausibilityChecker. Concept committed before the code (RULES §6) |
+| 2026-12-15 20:30 | VLT | synthesis | slice done | v11 aiming measurement: Config key, EffectSupervisor on the v8 keys with T6 logged instead of alarmed, GalvoCalibration check offsets, ControlNode events, PlausibilityChecker (D-73). 273 tests green. Synthesis rev 25 |
+| 2026-12-15 21:00 | VLT | synthesis | merge | `origin/main` (concept v11, aiming measurement, PR #41) merged into `fix/deployment`; conflicts only in the logs (`00-build.md`, `30-synthesis.md`), both sides kept in time order. Synthesis rev 27 |
 
 ## Open items for the Director
 

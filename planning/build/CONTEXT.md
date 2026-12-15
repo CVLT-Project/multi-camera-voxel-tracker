@@ -2,10 +2,10 @@
 stage: shared
 owner: build-concept
 status: in_progress
-revision: 22
+revision: 24
 created: 2026-11-02T15:28
-updated: 2026-11-17T20:00
-input: VLT/10-intake.md@2, VLT/20-concept.md@29
+updated: 2026-12-15T19:00
+input: VLT/10-intake.md@2, VLT/20-concept.md@29, VLT/20-concept.v11.md@2
 ---
 
 # CONTEXT â€” Ubiquitous Language
@@ -52,6 +52,7 @@ _The project's shared domain dictionary. Developers and agents use these terms â
 | chain delay statistics | per-stage and end-to-end delay of the tracking chain with min, max, mean, jitter, percentiles over last second, run and session (F-VLT-39) | `ChainStats` | VLT | active |
 | session recording | bounded, image-free recording of the loop's inputs and decisions, replayable offline (F-VLT-32) | `session_recording` | VLT | active |
 | dry run | configured mode with laser disabled or galvo disabled (F-VLT-33) | `dry_run` | VLT | active |
+| aiming measurement | test configuration in which a persistent aiming error (T6) and a check point more than 5 mm off are logged instead of acted on, so the aiming error can be measured with the laser on (F-VLT-41, ADR-VLT-029, v11) | `aiming_measurement` | VLT | active |
 | fusion slot | one period of the fixed-rate fusion, aligned to the shared clock (ADR-VLT-009) | `FusionSlot` | VLT | active |
 | arming epoch | counter incremented at every arming; after a safety fault the galvo node needs a newer one (ADR-VLT-007) | `arm_epoch` | VLT | active |
 | safety latch | safe state that persists after an alarm or repeated safety faults until the kill switch is pressed and released (F-VLT-21) | `safety_latch` | VLT | active |

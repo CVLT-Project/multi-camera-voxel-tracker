@@ -84,6 +84,34 @@ class EffectEndToEndTest(unittest.TestCase):
         self.assertIs(rec[alarms[0]].decision.mode.value, "SAFE")                 # same slot (T6 ≤ 600 ms)
         self.assertFalse(rec[-1].target.laser_on)
 
+    def test_aiming_measurement_keeps_tracking(self) -> None:  # v11, ADR-VLT-029
+        self.cfg = control_config(profile="test", aiming_measurement=True)
+        self.setup, _ = setup_and_cals(self.cfg)
+
+        def knock(rig):
+            n = rig.truth
+            rig.truth = GalvoModel(n.origin, n.R, n.scale, (n.offset[0] + 0.03, n.offset[1]), n.spacing, CUBE)
+        w, rec = self.run_world(seconds=3.0, on_tracking=knock)
+        tracking = [i for i, r in enumerate(rec) if r.decision.mode.value == "TRACKING"]
+        self.assertEqual(w.control._configuration, "aiming_measurement")       # noqa: SLF001 (status field)
+        self.assertGreaterEqual(w.control.counts["check_point_offset"], 1)     # the arming check logged its offsets
+        self.assertFalse(any(r.effect.alarm == "aiming_error" for r in rec))
+        self.assertEqual(rec[-1].decision.mode.value, "TRACKING")               # no safe state, no latch
+        self.assertTrue(rec[-1].target.laser_on)
+        errs = [r.effect.aiming_error_mm for r in rec[tracking[0]:] if r.effect.aiming_error_mm is not None]
+        self.assertGreater(max(errs), 50.0)                                    # the error is measured
+        episodes, long_ones, since = 0, 0, None                                 # once per episode ≥ 500 ms
+        for r in rec:
+            a = r.effect.aim_exceeded_ms
+            if a is None:
+                since = None
+            elif since is None:
+                since, episodes = a, episodes + 1
+            if a is not None and a >= 500.0 and since is not False:
+                long_ones, since = long_ones + 1, False
+        self.assertGreaterEqual(long_ones, 1)
+        self.assertEqual(w.control.counts["aiming_error_exceeded"], long_ones)
+
     def test_no_spot_expires_the_watchdog(self) -> None:
         def cover(rig):
             rig.enabled = False
