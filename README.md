@@ -137,24 +137,35 @@ grandmaster; the camera nodes are its slaves.
 | --- | --- | --- | --- | --- | --- | --- |
 | Address (`192.168.50.0/24`) | .10 | .11 | .12 | .20 | .30 | .100 |
 
-Set up each Pi once, by Ethernet cable on a network with internet (e.g. a home router; Wi-Fi is never
-used on a node), then move it to the switch:
+Set up each Pi once in a network with internet whose devices can reach each other, e.g. a home
+router (Wi-Fi is never used on a node), then move it to the switch:
 
-1. Flash **Raspberry Pi OS Lite (64-bit), Trixie** with Raspberry Pi Imager: hostname, user,
-   SSH with password authentication, no Wi-Fi. Before the acceptance runs every node must be
-   key-only (NF-VLT-10): copy the laptop's key and run `sudo ./deploy/ssh_key_only.sh` on the
-   node (`deployment.md`).
-2. On the Pi, with internet:
+1. Flash **Raspberry Pi OS Lite (64-bit), Trixie** with Raspberry Pi Imager: hostname (e.g.
+   `vlt-camera0`), user, SSH with password authentication, no Wi-Fi. Before the acceptance runs
+   every node must be key-only (NF-VLT-10): copy the laptop's key and run
+   `sudo ./deploy/ssh_key_only.sh` on the node (`deployment.md`).
+2. Connect the Pi by Ethernet cable to the router and power it on (first boot: 1–2 min).
+3. From the laptop, in the same network, log in over SSH (if `.local` does not resolve, take the
+   Pi's address from the router's device list):
+
+```powershell
+ssh <user>@vlt-camera0.local
+```
+
+4. In that SSH session (the commands run on the Pi and use its internet; `sudo` asks for the
+   Pi user's password). The SSH session survives the setup, the static address applies only at the
+   reboot; if the session breaks, log in again and rerun the script:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y git
 sudo git clone --branch main https://github.com/CVLT-Project/multi-camera-voxel-tracker.git /opt/vlt/multi-camera-voxel-tracker
 sudo /opt/vlt/multi-camera-voxel-tracker/deploy/setup_pi.sh <0|1|2|control>   # camera id or control
-sudo reboot                                   # static address from deploy/network.toml, no internet from now on
+sudo reboot                                   # static address from deploy/network.toml; ends the session
 ```
 
-3. Connect it to the switch. The laptop needs `192.168.50.100` on its Ethernet adapter (admin
-   PowerShell: `New-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.50.100 -PrefixLength 24`),
+5. After the reboot the Pi is no longer reachable in the home network. Connect it to the switch.
+   The laptop needs `192.168.50.100` on its Ethernet adapter (admin PowerShell:
+   `New-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.50.100 -PrefixLength 24`),
    then `ssh <user>@192.168.50.10` (camera0) and so on.
 
 On the switch:
