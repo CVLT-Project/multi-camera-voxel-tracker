@@ -188,10 +188,15 @@ if systemctl is-active --quiet NetworkManager; then
       nmcli connection modify "$name" connection.autoconnect no
     fi
   done
-  nmcli connection delete vlt-eth0 >/dev/null 2>&1 || true
-  nmcli connection add type ethernet ifname eth0 con-name vlt-eth0 autoconnect yes \
-    ipv4.method manual ipv4.addresses "$NODE_IP" ipv4.never-default yes ipv4.ignore-auto-dns yes \
-    ipv6.method disabled >/dev/null
+  NM_SETTINGS=(connection.interface-name eth0 connection.autoconnect yes ipv4.method manual ipv4.addresses "$NODE_IP"
+    ipv4.never-default yes ipv4.ignore-auto-dns yes ipv6.method disabled)
+  if nmcli connection show vlt-eth0 >/dev/null 2>&1; then
+    # Rerun: change the profile in place, never delete it. An SSH session over the switch runs
+    # on this profile; deleting it would cut the session and could stop the script halfway.
+    nmcli connection modify vlt-eth0 "${NM_SETTINGS[@]}"
+  else
+    nmcli connection add type ethernet con-name vlt-eth0 "${NM_SETTINGS[@]}" >/dev/null
+  fi
 elif [[ -f /etc/dhcpcd.conf ]]; then
   # Older images with dhcpcd: replace our marked block.
   sed -i '/^# vlt-static-begin/,/^# vlt-static-end/d' /etc/dhcpcd.conf

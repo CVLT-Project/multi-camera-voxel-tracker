@@ -10,6 +10,8 @@ Group=video
 SupplementaryGroups=gpio
 WorkingDirectory=/opt/vlt/multi-camera-voxel-tracker/src
 Environment=PYTHONPATH=/opt/vlt/multi-camera-voxel-tracker/src
+# systemd creates /var/log/vlt for the service user (it cannot create it itself).
+LogsDirectory=vlt
 ExecStart=/usr/bin/python3 -m camera.camera_node --camera-id %i --config /etc/vlt/config.toml --marker-map /opt/vlt/multi-camera-voxel-tracker/src/config/marker_map_400mm.json --profile /opt/vlt/multi-camera-voxel-tracker/src/config/camera_profile.json --log-dir /var/log/vlt
 Restart=always
 RestartSec=2

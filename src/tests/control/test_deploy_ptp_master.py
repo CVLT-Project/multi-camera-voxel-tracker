@@ -74,6 +74,19 @@ class ControlService(unittest.TestCase):
                 self.assertTrue((src / "config" / Path(arg).name).is_file(), arg)
 
 
+class ServiceDirectories(unittest.TestCase):
+    def test_systemd_creates_the_directories_the_node_writes(self) -> None:
+        # The services run as user vlt, which cannot create directories under /var itself.
+        wanted = {"/var/log/vlt": "LogsDirectory=vlt", "/var/lib/vlt": "StateDirectory=vlt"}
+        for unit in ("vlt-control.service", "vlt-camera@.service"):
+            text = (DEPLOY / unit).read_text()
+            for arg in exec_start(unit):
+                for prefix, line in wanted.items():
+                    if arg.startswith(prefix):
+                        with self.subTest(unit=unit, arg=arg):
+                            self.assertIn(line, text.splitlines())
+
+
 class SetupScript(unittest.TestCase):
     def test_syntax_and_control_role(self) -> None:
         script = DEPLOY / "setup_pi.sh"
