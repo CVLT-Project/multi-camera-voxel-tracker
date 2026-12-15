@@ -2,10 +2,10 @@
 stage: synthesis
 owner: build-synthesis
 status: in_progress
-revision: 25
+revision: 26
 created: 2026-12-05T10:03
-updated: 2026-12-15T15:00
-input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), VLT/20-concept.v9.md@2 (version 0.9), VLT/20-concept.v10.md@1 (version 0.10), CONTEXT.md, decisions/, test_tooling.md@11, deployment.md@7
+updated: 2026-12-15T17:00
+input: VLT/20-concept.v2.md@1 (version 0.2), VLT/20-concept.v3.md@1 (version 0.3), VLT/20-concept.v4.md@2 (version 0.4), VLT/20-concept.v5.md@2 (version 0.5), VLT/20-concept.v6.md@2 (version 0.6), VLT/20-concept.v7.md@2 (version 0.7), VLT/20-concept.v8.md@4 (version 0.8), VLT/20-concept.v9.md@2 (version 0.9), VLT/20-concept.v10.md@1 (version 0.10), CONTEXT.md, decisions/, test_tooling.md@11, deployment.md@11
 feature: VLT
 git: yes
 ---
@@ -74,6 +74,7 @@ All tests live in `src/tests/common/`, one file per module.
 | `common/config.py` | `test_cross_field_rules` | age + lead > horizon; expiry > `laser_timeout_ms`; start ≤ end amplitude; rest position outside the cube → `ConfigError` with the rule | F-VLT-24 |
 | `common/config.py` | `test_demo_profile_fixed` | Demo profile with 80/50 thresholds, timeout ≠ 100 ms, or clock limit > 0.5 ms → `ConfigError`; test profile accepts them | F-VLT-24, F-VLT-33 |
 | `common/config.py` | `test_node_sections` (D-6) | Shared key in a node section, unknown key → `ConfigError` | F-VLT-24 |
+| `tools/node_config.py` | `test_node_config.py` (6) | Repository plan `deploy/network.toml` valid; render replaces only `monitor_host` and the five `[addresses]` lines (every other key equal, same line count); `setup_items` unchanged on every node (D-15); duplicate address, laptop on a node address, outside the subnet, broadcast, missing node, prefix 33, no port → `ValueError`; no `monitor_host` line to replace → `ValueError`; CLI writes a configuration every node loads, `--ip` on a bad plan → exit 1 | NF-VLT-28, D-15, D-16 |
 | `common/setup_identity.py` | `test_revision_same_on_every_node` | Same file loaded as camera0, control and galvo → identical 64-hex `setup_revision`; changing a shared key, the marker map or the camera profile changes it; a per-node key does not | F-VLT-24 |
 | `common/setup_identity.py` | `test_store_and_load_calibration` | `store()` writes atomically and returns `calibration_id` = SHA-256 of the canonical content; `load_camera_calibration` gives the same object | F-VLT-24, F-VLT-44 |
 | `common/setup_identity.py` | `test_load_rejects` | Missing file, corrupt JSON, wrong `camera_id`, other `setup_revision`, wrong `profile_id` (image mode), non-finite value, tampered content (`calibration_id` ≠ hash) → `SetupError` with file and reason | F-VLT-24 |
@@ -708,6 +709,16 @@ _Decided by the user on 2026-12-09: PR #34 merged; S7 part 2 on branch `vlt/moni
 - **Not checked here (hardware):** CTL-I-04 (slave offsets ≤ 0.5 ms for 10 min under full monitoring load, CTL-R05). Also on the bench: whether `pmc` (ClockStatus) can reach `/var/run/ptp4l` as user `vlt` — `pmc` binds its own socket under `/var/run`; same open point for the camera unit.
 - **Open (Director):** the owner of `deploy/` is still to be named before S8 (§12); this slice is the control team's part, done at the sponsor's request (2026-12-10). `deployment.md` and README updated.
 - **Tests:** 268 run, OK with 1 expected failure (≈ 63 s), `python3 -m unittest discover -s src -t src -p "test_*.py"`.
+
+### Deployment — static addresses and node setup (branch `fix/deployment`, 2026-12-15)
+
+- **Traces to:** NF-VLT-28, NF-VLT-13, NF-VLT-10 / ADR-VLT-014, D-12, D-15, D-16 (concept v10: module tree `deploy/`, traceability NF-VLT-13 and NF-VLT-28 → `deploy/`).
+- **Built:** `deploy/network.toml` (address plan `192.168.50.0/24`: camera0/1/2 `.10/.11/.12`, control `.20`, galvo `.30`, laptop `.100:5040`; no gateway, no DNS); `tools/node_config.py` (writes `/etc/vlt/config.toml` from `src/config/config.toml` with `[addresses]` and `monitor_host` from the plan; `--ip <node>`); the units read `/etc/vlt/config.toml`, `src/config/config.toml` stays on `127.0.0.1` for the simulators. `deploy/setup_pi.sh`: packages online with apt (list in `deploy/packages.sh`, with `git` and `python3-setuptools`), or offline from `deploy/packages/<role>/` if it holds `.deb` files (`deploy/fetch_packages.sh`, optional); NTP, automatic updates (apt timers masked), Wi-Fi and Bluetooth off for good (firmware overlays, Wi-Fi profiles deleted); `safe.directory` so the service reads the commit; static `eth0` (NetworkManager profile `vlt-eth0`, dhcpcd fallback) from the next boot. `deploy/ssh_key_only.sh` (key-only SSH, refuses without an authorized key). Scripts stored executable.
+- **Red → green:** `tests/common/test_node_config.py` (6). The shell steps have no unit tests; checked with stub commands: step 1 in four cases (online, no internet, all installed, local `.deb`), step 2 run twice (Wi-Fi profiles deleted, Ethernet kept, `config.txt` block written once, apt periodic file), `ssh_key_only.sh` in three cases (no key refused, key switches, overriding setting refused); `bash -n` on every script.
+- **Decisions (user, 2026-12-15):** each node is set up online once by Ethernet in a network with internet (e.g. a home router), over SSH from the laptop, then moved to the switch; target OS Raspberry Pi OS Lite 64-bit Trixie on every node (D-12); password SSH until the key-only switch; Wi-Fi never used on a node; Avahi kept for now; no golden image, no role switch on a card.
+- **Not checked here (hardware):** the real apt run, the NetworkManager profile and reboot on Trixie, no default route after the reboot, the firmware overlays — first run on camera0 pending.
+- **Open (Director):** before the acceptance runs: key-only SSH on every node (open item in `00-build.md`) and `avahi-daemon` disabled (UDP 5353 is not in NF-VLT-10's port list); the galvo node's `192.168.50.30` and its NF-VLT-28 settings are not scripted (laser team's service). `deployment.md` (rev 11), `port-map.md` §6 and README updated.
+- **Tests:** 269 run on Windows: the 6 new ones pass; 31 errors and 3 failures come from Linux-only calls (`/proc/stat`, `time.clock_gettime_ns`, `signal.SIGSTOP`), Windows file locks and `bash -n` through WSL. Full run on Linux pending.
 
 ## 14. Synthesis Gap Analysis
 

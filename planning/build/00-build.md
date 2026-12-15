@@ -2,7 +2,7 @@
 stage: control
 owner: build
 status: in_progress
-revision: 83
+revision: 84
 created: 2026-11-02T15:27
 updated: 2026-12-15T15:00
 input: problem statement (chat)
@@ -155,6 +155,7 @@ register: —
 | 2026-12-15 15:00 | VLT | synthesis | user decision | target OS of every Pi node is Raspberry Pi OS Lite 64-bit Trixie (Debian 13, Python 3.13), the same release on all nodes; D-12 changed from Bookworm. Deployment on branch `fix/deployment`: static address plan `deploy/network.toml` (NF-VLT-28), node configuration `/etc/vlt/config.toml`, setup online once per node, README updated. Synthesis rev 25, deployment.md rev 7 |
 | 2026-12-15 15:30 | VLT | Director | user decision | SSH on the Pi nodes with password login during setup and development; every node switches to key-only with `deploy/ssh_key_only.sh` before the acceptance runs (NF-VLT-10, ADR-VLT-014 unchanged). Open item added. deployment.md rev 8 |
 | 2026-12-15 16:00 | VLT | Director | user decision | Wi-Fi is never used on a node: setup runs by Ethernet on a network with internet (e.g. a home router); `setup_pi.sh` switches Wi-Fi and Bluetooth off for good (firmware overlays, NetworkManager radio off, Wi-Fi profiles deleted; NF-VLT-28). deployment.md rev 9 |
+| 2026-12-15 17:00 | VLT | synthesis | slice done | deployment on branch `fix/deployment`: static address plan, node configuration `/etc/vlt/config.toml`, online setup once per node, no automatic updates, Wi-Fi/Bluetooth off, key-only SSH script; `tools/node_config.py` with 6 tests. Hardware run on camera0 pending. Synthesis rev 26 |
 
 ## Open items for the Director
 
