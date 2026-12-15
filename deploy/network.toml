@@ -1,0 +1,16 @@
+# Address plan of the isolated demo network (NF-VLT-28, port-map.md §6). The only place the
+# static addresses are written down: deploy/setup_pi.sh sets each Pi's eth0 from it, and
+# tools.node_config writes them into the node configuration /etc/vlt/config.toml.
+# src/config/config.toml keeps 127.0.0.1 for the simulators and tests on one PC.
+#
+# Dedicated switch, no uplink: no gateway, no DNS, no default route on any node.
+
+prefix_length = 24                       # 192.168.50.0/24
+monitor_host = "192.168.50.100:5040"     # monitoring laptop, set by hand (deployment.md); UDP 5040 (D-23)
+
+[addresses]                              # eth0 of each node
+camera0 = "192.168.50.10"
+camera1 = "192.168.50.11"
+camera2 = "192.168.50.12"
+control = "192.168.50.20"
+galvo   = "192.168.50.30"
