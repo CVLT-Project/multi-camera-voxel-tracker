@@ -177,8 +177,8 @@ sudo pmc -u -b 0 'GET PORT_DATA_SET'          # PTP port state: MASTER on the co
 sudo pmc -u -b 0 'GET TIME_STATUS_NP'         # on a camera: master_offset (ns) to the grandmaster
 ```
 
-`setup_pi.sh` installs the OS packages online with apt (OpenCV, NumPy, gpiozero, pip, linuxptp,
-git; picamera2 on camera nodes; or offline from `deploy/packages/`, see `deployment.md`), disables
+`setup_pi.sh` installs the OS packages online with apt (OpenCV, NumPy, gpiozero, pip, setuptools,
+linuxptp, git; picamera2 on camera nodes; or offline from `deploy/packages/`, see `deployment.md`), disables
 NTP, Wi-Fi and Bluetooth for good (firmware overlays `disable-wifi`/`disable-bt`, no Wi-Fi profiles), installs `ptp4l` as grandmaster (`control`) or slave (`0|1|2`), creates
 the service user `vlt`, installs the `vlt` package, writes `/etc/vlt/config.toml`, enables
 `vlt-control.service` or `vlt-camera@<id>.service` (logs in `/var/log/vlt`; the control node
