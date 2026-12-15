@@ -62,7 +62,11 @@ if (( ${#MISSING[@]} == 0 )); then
   echo "  all installed already"
 elif (( ${#DEBS[@]} == 0 )); then
   echo "  online with apt (missing: ${MISSING[*]})"
-  if ! apt-get update || ! apt-get install -y --no-install-recommends "${MISSING[@]}"; then
+  # On a fresh image apt-daily may hold the apt locks right after boot: stop it (step 2 masks it
+  # for good) and wait for any lock still held.
+  systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service 2>/dev/null || true
+  if ! apt-get -o DPkg::Lock::Timeout=600 update \
+      || ! apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends "${MISSING[@]}"; then
     echo "apt failed. The Pi needs internet for this step (once, before it goes to the switch)," >&2
     echo "or .deb files in $LOCAL_PKGS (deploy/fetch_packages.sh)." >&2
     exit 1
@@ -75,7 +79,7 @@ else
     echo "  warning: packages fetched on '$(cat "$LOCAL_PKGS/SOURCE")', this node is '$HERE'" >&2
   fi
   # --no-download: never touch the network; a dependency missing from $LOCAL_PKGS stops here.
-  apt-get install -y --no-install-recommends --no-download "${DEBS[@]}"
+  apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends --no-download "${DEBS[@]}"
 fi
 mapfile -t MISSING < <(missing_packages)
 if (( ${#MISSING[@]} > 0 )); then
@@ -83,9 +87,22 @@ if (( ${#MISSING[@]} > 0 )); then
   exit 1
 fi
 
-echo "[2/8] Disabling NTP, Wi-Fi, and Bluetooth per NF-VLT-28..."
+echo "[2/8] Disabling NTP, automatic updates, Wi-Fi, and Bluetooth per NF-VLT-28..."
 systemctl disable --now systemd-timesyncd 2>/dev/null || true
 systemctl disable --now ntp 2>/dev/null || true
+systemctl disable --now chrony 2>/dev/null || true
+# No automatic updates (NF-VLT-28): the apt timers ship with every image; unattended-upgrades and
+# PackageKit only if installed. Masked, so nothing starts them again; apt-get by hand still works.
+AUTO_UPDATE_UNITS=(apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service
+  unattended-upgrades.service packagekit.service)
+systemctl stop "${AUTO_UPDATE_UNITS[@]}" 2>/dev/null || true
+systemctl mask "${AUTO_UPDATE_UNITS[@]}" >/dev/null
+cat >/etc/apt/apt.conf.d/99vlt-no-auto-updates <<'APT_EOF'
+// deploy/setup_pi.sh: no automatic updates on a node (NF-VLT-28)
+APT::Periodic::Enable "0";
+APT::Periodic::Update-Package-Lists "0";
+APT::Periodic::Unattended-Upgrade "0";
+APT_EOF
 systemctl disable --now wpa_supplicant 2>/dev/null || true
 systemctl disable --now bluetooth 2>/dev/null || true
 systemctl disable --now hciuart 2>/dev/null || true
