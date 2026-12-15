@@ -74,10 +74,30 @@ class ControlService(unittest.TestCase):
                 self.assertTrue((src / "config" / Path(arg).name).is_file(), arg)
 
 
+class ServiceDirectories(unittest.TestCase):
+    def test_systemd_creates_the_directories_the_node_writes(self) -> None:
+        # The services run as user vlt, which cannot create directories under /var itself.
+        wanted = {"/var/log/vlt": "LogsDirectory=vlt", "/var/lib/vlt": "StateDirectory=vlt"}
+        for unit in ("vlt-control.service", "vlt-camera@.service"):
+            text = (DEPLOY / unit).read_text()
+            for arg in exec_start(unit):
+                for prefix, line in wanted.items():
+                    if arg.startswith(prefix):
+                        with self.subTest(unit=unit, arg=arg):
+                            self.assertIn(line, text.splitlines())
+            with self.subTest(unit=unit, dir="/run/vlt"):
+                # ClockStatus binds pmc's socket in $RUNTIME_DIRECTORY (pmc's default is root-only)
+                self.assertIn("RuntimeDirectory=vlt", text.splitlines())
+            with self.subTest(unit=unit, env="LG_WD"):
+                # lgpio writes its notify pipes to LG_WD; the working directory belongs to root
+                self.assertIn("Environment=LG_WD=/run/vlt", text.splitlines())
+
+
 class SetupScript(unittest.TestCase):
     def test_syntax_and_control_role(self) -> None:
         script = DEPLOY / "setup_pi.sh"
         subprocess.run(["bash", "-n", str(script)], check=True)
+        subprocess.run(["bash", "-n", str(DEPLOY / "update_node.sh")], check=True)
         text = script.read_text()
         for name in ("ptp4l-master.conf", "ptp4l-slave.conf", "vlt-control.service", "vlt-camera@.service"):
             self.assertIn(name, text)

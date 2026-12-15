@@ -10,7 +10,15 @@ Group=video
 SupplementaryGroups=gpio
 WorkingDirectory=/opt/vlt/multi-camera-voxel-tracker/src
 Environment=PYTHONPATH=/opt/vlt/multi-camera-voxel-tracker/src
-ExecStart=/usr/bin/python3 -m camera.camera_node --camera-id %i --config /opt/vlt/multi-camera-voxel-tracker/src/config/config.toml --marker-map /opt/vlt/multi-camera-voxel-tracker/src/config/marker_map_400mm.json --profile /opt/vlt/multi-camera-voxel-tracker/src/config/camera_profile.json --log-dir /var/log/vlt
+# systemd creates /var/log/vlt for the service user (it cannot create it itself).
+LogsDirectory=vlt
+# /run/vlt ($RUNTIME_DIRECTORY): pmc's own socket (common/clock_status.py); pmc's default
+# /var/run/pmc.<pid> is root-only.
+RuntimeDirectory=vlt
+# lgpio (gpiozero) creates its notify pipes in LG_WD, by default the working directory, which
+# belongs to root: without this gpiozero falls back to its experimental pin factory.
+Environment=LG_WD=/run/vlt
+ExecStart=/usr/bin/python3 -m camera.camera_node --camera-id %i --config /etc/vlt/config.toml --marker-map /opt/vlt/multi-camera-voxel-tracker/src/config/marker_map_400mm.json --profile /opt/vlt/multi-camera-voxel-tracker/src/config/camera_profile.json --log-dir /var/log/vlt
 Restart=always
 RestartSec=2
 LimitRTPRIO=99

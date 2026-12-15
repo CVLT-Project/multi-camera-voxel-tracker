@@ -67,12 +67,22 @@ The local `ptp4l` management interface is a UNIX socket on the same node, not a 
 
 The kinds and rates come from §11.1 *MonitorMessage kinds and payloads* (rev 34, proposed). Each node mirrors only what it **sends**, so every loop message reaches the laptop exactly once, from its sender. The receive side is covered by the control node's `slot` records and the galvo node's `target_record`s.
 
-## 6. Configuration example
+## 6. Address plan and configuration
+
+**Update 2026-12-15:** the addresses below are the static address plan of the isolated switch, no longer placeholders. They are kept in one place, [`deploy/network.toml`](../../../deploy/network.toml) (`192.168.50.0/24`, no gateway, no DNS). `deploy/setup_pi.sh` sets each Pi's `eth0` from it and writes the node configuration `/etc/vlt/config.toml` with these `addresses` and `monitor_host` (`tools.node_config`); `src/config/config.toml` stays on `127.0.0.1` for the simulators. Both keys are operational (D-15), so the setup identity does not change.
+
+| Device | Address |
+| --- | --- |
+| camera0 / camera1 / camera2 | 192.168.50.10 / .11 / .12 |
+| control (PTP grandmaster) | 192.168.50.20 |
+| galvo | 192.168.50.30 |
+| monitoring laptop | 192.168.50.100 (set by hand) |
+| team machine for administration (NF-VLT-10, not during acceptance runs) | free address in 192.168.50.200 … .250 |
 
 ```toml
 monitor_host = "192.168.50.100:5040"    # absent = no monitoring
 
-[addresses]                             # required, all five nodes (example addresses)
+[addresses]                             # required, all five nodes
 camera0 = "192.168.50.10"
 camera1 = "192.168.50.11"
 camera2 = "192.168.50.12"
@@ -86,7 +96,7 @@ target       = 5020
 galvo_status = 5030
 ```
 
-The IP addresses are placeholders. The real ones are fixed in the deployment (NF-VLT-28, static addresses on the dedicated switch).
+To change an address, edit `deploy/network.toml` and rerun `deploy/setup_pi.sh` on every node (all nodes need the new `[addresses]`), then reboot them.
 
 ## 7. Open points
 
