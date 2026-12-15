@@ -6,9 +6,11 @@
 # Both: node configuration /etc/vlt/config.toml and a static eth0 address from deploy/network.toml
 # (NF-VLT-28). The address takes effect at the next reboot, so an SSH session over the old address
 # survives the run.
-# Works offline: the nodes have no internet (NF-VLT-28). OS packages come from
-# deploy/packages/<camera|control>/ (filled by deploy/fetch_packages.sh on a Pi with internet, then
-# copied over); packages that are already installed are not needed there. pip installs src/ offline.
+# Flow: flash the image, connect the Pi to the internet once, run this script, reboot, move the Pi
+# to the isolated switch (NF-VLT-28). The node is then complete; nothing needs internet afterwards.
+# OS packages: installed online with apt. Optional, for a node without internet: if
+# deploy/packages/<camera|control>/ holds .deb files (deploy/fetch_packages.sh), they are installed
+# from there without network instead. pip installs src/ offline in both cases.
 set -euo pipefail
 
 ROLE="${1:-}"
@@ -51,19 +53,22 @@ missing_packages() {
   done
 }
 
-echo "[1/8] Installing OS packages offline (${PKGS[*]})..."
+echo "[1/8] Installing OS packages (${PKGS[*]})..."
 mapfile -t MISSING < <(missing_packages)
+shopt -s nullglob
+DEBS=("$LOCAL_PKGS"/*.deb)
+shopt -u nullglob
 if (( ${#MISSING[@]} == 0 )); then
   echo "  all installed already"
-else
-  shopt -s nullglob
-  DEBS=("$LOCAL_PKGS"/*.deb)
-  shopt -u nullglob
-  if (( ${#DEBS[@]} == 0 )); then
-    echo "Missing packages: ${MISSING[*]}, and no .deb files in $LOCAL_PKGS." >&2
-    echo "Run deploy/fetch_packages.sh on a Pi with internet and copy its output to $DEPLOY_DIR/packages/." >&2
+elif (( ${#DEBS[@]} == 0 )); then
+  echo "  online with apt (missing: ${MISSING[*]})"
+  if ! apt-get update || ! apt-get install -y --no-install-recommends "${MISSING[@]}"; then
+    echo "apt failed. The Pi needs internet for this step (once, before it goes to the switch)," >&2
+    echo "or .deb files in $LOCAL_PKGS (deploy/fetch_packages.sh)." >&2
     exit 1
   fi
+else
+  echo "  offline from $LOCAL_PKGS (missing: ${MISSING[*]})"
   . /etc/os-release
   HERE="$PRETTY_NAME $(dpkg --print-architecture)"
   if [[ -f "$LOCAL_PKGS/SOURCE" && "$(cat "$LOCAL_PKGS/SOURCE")" != "$HERE" ]]; then
@@ -71,11 +76,11 @@ else
   fi
   # --no-download: never touch the network; a dependency missing from $LOCAL_PKGS stops here.
   apt-get install -y --no-install-recommends --no-download "${DEBS[@]}"
-  mapfile -t MISSING < <(missing_packages)
-  if (( ${#MISSING[@]} > 0 )); then
-    echo "Still missing after the offline install: ${MISSING[*]}" >&2
-    exit 1
-  fi
+fi
+mapfile -t MISSING < <(missing_packages)
+if (( ${#MISSING[@]} > 0 )); then
+  echo "Still missing after the install: ${MISSING[*]}" >&2
+  exit 1
 fi
 
 echo "[2/8] Disabling NTP, Wi-Fi, and Bluetooth per NF-VLT-28..."
@@ -109,6 +114,12 @@ systemctl restart ptp4l.service
 echo "[4/8] Creating the service user vlt..."
 id vlt >/dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vlt
 usermod -a -G video,gpio vlt
+
+# The nodes report `git rev-parse` of this tree as their software version (common/node_health.py).
+# The tree belongs to root and the service runs as vlt: without this, git refuses the tree.
+if [[ -d "$REPO_DIR/.git" ]] && ! git config --system --get-all safe.directory 2>/dev/null | grep -qxF "$REPO_DIR"; then
+  git config --system --add safe.directory "$REPO_DIR"
+fi
 
 echo "[5/8] Installing the vlt package (src/) offline (--no-index --no-build-isolation)..."
 pip3 install --break-system-packages --no-deps --no-index --no-build-isolation -e "$PKG_DIR"
