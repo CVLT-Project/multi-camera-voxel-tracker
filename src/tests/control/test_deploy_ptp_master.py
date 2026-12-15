@@ -97,6 +97,7 @@ class SetupScript(unittest.TestCase):
     def test_syntax_and_control_role(self) -> None:
         script = DEPLOY / "setup_pi.sh"
         subprocess.run(["bash", "-n", str(script)], check=True)
+        subprocess.run(["bash", "-n", str(DEPLOY / "update_node.sh")], check=True)
         text = script.read_text()
         for name in ("ptp4l-master.conf", "ptp4l-slave.conf", "vlt-control.service", "vlt-camera@.service"):
             self.assertIn(name, text)

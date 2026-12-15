@@ -188,6 +188,23 @@ cameras report *not synced* until it runs. The script can be run again, offline 
 are installed (rerun it after changing `config.toml` or `network.toml`); `systemctl disable`
 reverts the service.
 
+### Updating the code on the nodes
+
+The nodes never reach the internet again after the setup. To bring code changes onto them, commit
+on the laptop and run, from the repository, with the laptop on the switch (`192.168.50.100`):
+
+```powershell
+.\deploy\update_nodes.ps1                 # camera0, camera1, camera2; or e.g. camera0,control
+```
+
+It sends the current branch as a git bundle over SSH (`scp`, then `ssh`) and runs
+`deploy/update_node.sh` on each node: checks the branch out exactly as on the laptop (local edits
+on the node are discarded), reruns `setup_pi.sh` if `deploy/`, `src/pyproject.toml` or
+`src/config/config.toml` changed, restarts the service and checks that it stays up. Uncommitted
+changes are not sent. The SSH user defaults to the node name (`-User` to change it); with
+password SSH each node asks twice, after the key-only switch not at all. A new OS package still
+needs the node online (`setup_pi.sh` fails at step 1 and says so).
+
 The physical setup (cube, camera mounts, printing and measuring the markers, trace pin) is described
 in [`src/camera/README.md`](src/camera/README.md) §4. Provisioning of the galvo node is not
 scripted yet; it needs `192.168.50.30` on its Ethernet port.
