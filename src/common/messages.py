@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, NamedTuple
@@ -21,6 +22,8 @@ _INT64_STR_RE = re.compile(r"^-?(0|[1-9][0-9]{0,18})$")
 _INT64_MIN = -(1 << 63)
 _INT64_MAX = (1 << 63) - 1
 _UINT32_MAX = (1 << 32) - 1
+_FLOAT_MAX = sys.float_info.max
+_ID_CACHE_MAX = 64           # validated ID strings remembered per codec (bounded: a flood of new IDs is re-checked)
 _MARKER_ID_MAX = 49          # DICT_4X4_50 (ADR-VLT-012)
 _MARKER_COUNT_MIN = 4        # F-VLT-12: >= 4 markers on >= 2 planes
 NODES = frozenset({"camera0", "camera1", "camera2", "control", "galvo"})
@@ -174,19 +177,30 @@ def _is_int(v: Any) -> bool:
 
 
 def _is_finite_number(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+    """A finite JSON number that float() can take (an int beyond the float range would raise there)."""
+    if isinstance(v, float):
+        return math.isfinite(v)
+    return isinstance(v, int) and not isinstance(v, bool) and -_FLOAT_MAX <= v <= _FLOAT_MAX
 
 
-def _check_all_finite(obj: Any) -> bool:
-    if isinstance(obj, bool) or obj is None or isinstance(obj, str):
-        return True
-    if isinstance(obj, (int, float)):
-        return math.isfinite(float(obj))
-    if isinstance(obj, list):
-        return all(_check_all_finite(x) for x in obj)
-    if isinstance(obj, dict):
-        return all(_check_all_finite(v) for v in obj.values())
-    return False
+class _NonFinite(Exception):
+    """NaN, ±Infinity or a float literal beyond the float range in a datagram."""
+
+
+def _reject_constant(name: str) -> Any:
+    raise _NonFinite(name)
+
+
+def _finite_float(text: str) -> float:
+    v = float(text)
+    if not math.isfinite(v):                                  # e.g. 1e999
+        raise _NonFinite(text)
+    return v
+
+
+# Non-finite numbers are refused while parsing (the hooks above), not by walking the parsed object:
+# on the Pi the walk cost ~100 µs per Observation (2026-12-15). JSON ints are always finite.
+_JSON = json.JSONDecoder(parse_float=_finite_float, parse_constant=_reject_constant)
 
 
 def _parse_int64_str(v: Any) -> int | None:
@@ -215,8 +229,62 @@ def _float_list(vals: Any, length: int) -> tuple[float, ...] | None:
     return tuple(out)
 
 
+_OBSERVATION_KEYS = frozenset({
+            "type", "schema_version", "profile_id", "camera_id", "session_id",
+            "frame_seq", "setup_revision", "calibration_id",
+            "t_exposure_ns", "t_ball_sample_ns", "t_spot_sample_ns",
+            "t_readout_ns", "t_detected_ns", "t_sent_ns",
+            "exposure_us", "analogue_gain", "ball", "spot", "clock_offset_ns", "synced",
+            "calibration_valid",
+        })
+
+_CALIBRATION_KEYS = frozenset({
+            "type", "schema_version", "profile_id", "camera_id", "session_id",
+            "setup_revision", "calibration_id", "K", "distortion", "R", "t_mm",
+            "reprojection_error_px", "marker_count", "marker_ids",
+        })
+
+_TARGET_KEYS = frozenset({
+            "type", "schema_version", "session_id", "setup_revision", "seq",
+            "purpose", "t_created_ns", "t_source_ns", "t_place_ns",
+            "t_valid_until_ns", "mirror", "mirror_rate", "mirror_accel",
+            "arm_epoch", "laser_on",
+        })
+
+_GALVO_STATUS_KEYS = frozenset({
+            "type", "schema_version", "session_id", "setup_revision", "seq",
+            "applied_target_seq", "t_applied_ns", "laser_on", "laser_off_reason",
+            "kill_switch_pressed", "t_laser_change_ns", "synced", "clock_offset_ns",
+        })
+
+_MONITOR_KEYS = frozenset({"type", "schema_version", "node", "session_id", "monitor_seq", "t_ns", "kind", "payload"})
+
+
 class MessageCodec:
     """Encode and decode VLT JSON datagrams with strict size and schema validation."""
+
+    def __init__(self) -> None:
+        # ID strings that already passed their hex check: a node sends the same session, setup and
+        # calibration IDs in every message, and the regex costs ~30 µs each on the Pi (2026-12-15).
+        self._ids32: set[str] = set()
+        self._ids64: set[str] = set()
+
+    @staticmethod
+    def _hex_ok(v: Any, known: set[str], pattern: re.Pattern[str]) -> bool:
+        if v in known:                                        # only ever holds validated str
+            return True
+        if not isinstance(v, str) or not pattern.match(v):
+            return False
+        if len(known) >= _ID_CACHE_MAX:
+            known.clear()
+        known.add(v)
+        return True
+
+    def _hex32(self, v: Any) -> bool:
+        return self._hex_ok(v, self._ids32, _HEX32_RE)
+
+    def _hex64(self, v: Any) -> bool:
+        return self._hex_ok(v, self._ids64, _HEX64_RE)
 
     def encode(self, msg: Message) -> bytes:
         if isinstance(msg, Observation):
@@ -341,14 +409,18 @@ class MessageCodec:
         if len(data) > MAX_MONITOR_DATAGRAM_BYTES:
             return Rejected("size")
         try:
-            obj = json.loads(data.decode("utf-8"))
+            obj = _JSON.decode(data.decode("utf-8"))
+        except _NonFinite:
+            try:                                              # the old order: a non-object is "format"
+                obj = json.loads(data.decode("utf-8"))
+            except Exception:
+                return Rejected("format")
+            return Rejected("non_finite" if isinstance(obj, dict) else "format")
         except Exception:
             return Rejected("format")
 
         if not isinstance(obj, dict):
             return Rejected("format")
-        if not _check_all_finite(obj):
-            return Rejected("non_finite")
 
         msg_type = obj.get("type")
         if expected is None:
@@ -375,15 +447,7 @@ class MessageCodec:
         return Rejected("format")
 
     def _decode_observation(self, obj: dict[str, Any]) -> Observation | Rejected:
-        req = {
-            "type", "schema_version", "profile_id", "camera_id", "session_id",
-            "frame_seq", "setup_revision", "calibration_id",
-            "t_exposure_ns", "t_ball_sample_ns", "t_spot_sample_ns",
-            "t_readout_ns", "t_detected_ns", "t_sent_ns",
-            "exposure_us", "analogue_gain", "ball", "spot", "clock_offset_ns", "synced",
-            "calibration_valid",
-        }
-        if set(obj.keys()) != req:
+        if obj.keys() != _OBSERVATION_KEYS:
             return Rejected("field")
         if obj["profile_id"] != "VLT-CAM-1":
             return Rejected("field")
@@ -393,9 +457,9 @@ class MessageCodec:
         session_id = obj["session_id"]
         setup_rev = obj["setup_revision"]
         cal_id = obj["calibration_id"]
-        if (not isinstance(session_id, str) or not _HEX32_RE.match(session_id)
-                or not isinstance(setup_rev, str) or not _HEX64_RE.match(setup_rev)
-                or not isinstance(cal_id, str) or not _HEX64_RE.match(cal_id)):
+        if (not self._hex32(session_id)
+                or not self._hex64(setup_rev)
+                or not self._hex64(cal_id)):
             return Rejected("field")
         seq = obj["frame_seq"]
         if not _is_int(seq) or seq < 0 or seq > _UINT32_MAX:
@@ -480,12 +544,7 @@ class MessageCodec:
         )
 
     def _decode_calibration(self, obj: dict[str, Any]) -> CameraCalibration | Rejected:
-        req = {
-            "type", "schema_version", "profile_id", "camera_id", "session_id",
-            "setup_revision", "calibration_id", "K", "distortion", "R", "t_mm",
-            "reprojection_error_px", "marker_count", "marker_ids",
-        }
-        if set(obj.keys()) != req:
+        if obj.keys() != _CALIBRATION_KEYS:
             return Rejected("field")
         if obj["profile_id"] != "VLT-CAM-1":
             return Rejected("field")
@@ -495,9 +554,9 @@ class MessageCodec:
         session_id = obj["session_id"]
         setup_rev = obj["setup_revision"]
         cal_id = obj["calibration_id"]
-        if (not isinstance(session_id, str) or not _HEX32_RE.match(session_id)
-                or not isinstance(setup_rev, str) or not _HEX64_RE.match(setup_rev)
-                or not isinstance(cal_id, str) or not _HEX64_RE.match(cal_id)):
+        if (not self._hex32(session_id)
+                or not self._hex64(setup_rev)
+                or not self._hex64(cal_id)):
             return Rejected("field")
 
         K = _float_list(obj["K"], 9)
@@ -537,17 +596,11 @@ class MessageCodec:
         )
 
     def _decode_target(self, obj: dict[str, Any]) -> Target | Rejected:
-        req = {
-            "type", "schema_version", "session_id", "setup_revision", "seq",
-            "purpose", "t_created_ns", "t_source_ns", "t_place_ns",
-            "t_valid_until_ns", "mirror", "mirror_rate", "mirror_accel",
-            "arm_epoch", "laser_on",
-        }
-        if set(obj.keys()) != req:
+        if obj.keys() != _TARGET_KEYS:
             return Rejected("field")
-        if not isinstance(obj["session_id"], str) or not _HEX32_RE.match(obj["session_id"]):
+        if not self._hex32(obj["session_id"]):
             return Rejected("field")
-        if not isinstance(obj["setup_revision"], str) or not _HEX64_RE.match(obj["setup_revision"]):
+        if not self._hex64(obj["setup_revision"]):
             return Rejected("field")
         seq = obj["seq"]
         if not _is_int(seq) or not (0 <= seq <= _UINT32_MAX):
@@ -592,16 +645,11 @@ class MessageCodec:
         )
 
     def _decode_galvo_status(self, obj: dict[str, Any]) -> GalvoStatus | Rejected:
-        req = {
-            "type", "schema_version", "session_id", "setup_revision", "seq",
-            "applied_target_seq", "t_applied_ns", "laser_on", "laser_off_reason",
-            "kill_switch_pressed", "t_laser_change_ns", "synced", "clock_offset_ns",
-        }
-        if set(obj.keys()) != req:
+        if obj.keys() != _GALVO_STATUS_KEYS:
             return Rejected("field")
-        if not isinstance(obj["session_id"], str) or not _HEX32_RE.match(obj["session_id"]):
+        if not self._hex32(obj["session_id"]):
             return Rejected("field")
-        if not isinstance(obj["setup_revision"], str) or not _HEX64_RE.match(obj["setup_revision"]):
+        if not self._hex64(obj["setup_revision"]):
             return Rejected("field")
         seq = obj["seq"]
         if not _is_int(seq) or not (0 <= seq <= _UINT32_MAX):
@@ -637,12 +685,11 @@ class MessageCodec:
         )
 
     def _decode_monitor(self, obj: dict[str, Any]) -> MonitorMessage | Rejected:
-        req = {"type", "schema_version", "node", "session_id", "monitor_seq", "t_ns", "kind", "payload"}
-        if set(obj.keys()) != req:
+        if obj.keys() != _MONITOR_KEYS:
             return Rejected("field")
         if obj["node"] not in NODES:
             return Rejected("sender")
-        if not isinstance(obj["session_id"], str) or not _HEX32_RE.match(obj["session_id"]):
+        if not self._hex32(obj["session_id"]):
             return Rejected("field")
         mseq = obj["monitor_seq"]
         if not _is_int(mseq) or not (0 <= mseq <= _UINT32_MAX):

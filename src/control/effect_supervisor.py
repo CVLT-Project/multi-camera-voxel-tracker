@@ -24,15 +24,14 @@ from __future__ import annotations
 import math
 from typing import Any, NamedTuple
 
-import numpy as np
-
-from common.camera_model import CameraModel
+from common.camera_model import CameraModel, Ray
 from common.config import Config
 from common.galvo_model import GalvoModel
 from common.geometry import CubeGeometry
 from common.messages import GalvoStatus, Observation
 from common.types import Mm, MonoNs, Ns, Vec3
 from control.mode_machine import Mode
+from control.plain_camera import PlainCameras
 from control.triangulator import Fix, _intersect
 
 FRAME_PERIOD_NS = 12_500_000              # one frame period at the profile minimum of 80 fps (F-VLT-7/16)
@@ -62,6 +61,7 @@ class EffectSupervisor:
     def __init__(self, config: Config, cameras: dict[int, CameraModel], galvo: GalvoModel | None, cube: CubeGeometry,
                  clock: Any) -> None:
         self.cameras = cameras                      # shared with the Triangulator (updated on new calibrations)
+        self._plain = PlainCameras(cameras)         # plain-float rays (Pi timing, 2026-12-15)
         self.galvo = galvo
         self.cube = cube
         self.clock = clock
@@ -102,27 +102,30 @@ class EffectSupervisor:
         """3D spot, number of cameras that located it, newest exposure used."""
         on_ball, off_o, off_d, t_used = [], [], [], []
         for cid, o in usable.items():
-            cam = self.cameras.get(cid)
-            if o.spot is None or cam is None:
+            if o.spot is None:
                 continue
-            ray = cam.ray(o.spot.u, o.spot.v)
+            cam = self._plain.get(cid)
+            if cam is None:
+                continue
+            origin, direction = cam.ray(o.spot.u, o.spot.v)
             if _inside_disc(o):
                 if ball is not None:
-                    p = CameraModel.near_sphere_hit(ray, ball.position, self._radius)
+                    p = CameraModel.near_sphere_hit(Ray(origin, direction), ball.position, self._radius)
                     if p is not None:
                         on_ball.append(p)
                         t_used.append(o.t_exposure_ns)
             else:
-                off_o.append(ray.origin)
-                off_d.append(ray.direction)
+                off_o.append(origin)
+                off_d.append(direction)
                 t_used.append(o.t_exposure_ns)
         if on_ball:
-            p = np.mean(np.asarray(on_ball), axis=0)
-            return (float(p[0]), float(p[1]), float(p[2])), len(on_ball), max(t_used)
+            n = len(on_ball)
+            p = (sum(q[0] for q in on_ball) / n, sum(q[1] for q in on_ball) / n, sum(q[2] for q in on_ball) / n)
+            return p, n, max(t_used)
         if len(off_o) >= 2:
-            p = _intersect(np.asarray(off_o, float), np.asarray(off_d, float))
+            p = _intersect(list(zip(off_o, off_d)))
             if p is not None:
-                return (float(p[0]), float(p[1]), float(p[2])), len(off_o), max(t_used)
+                return p, len(off_o), max(t_used)
         return None, 0, None
 
     def _near_ball(self, spot: Vec3, ball: Fix | None) -> bool:
