@@ -140,7 +140,9 @@ grandmaster; the camera nodes are its slaves.
 Set up each Pi once, with internet (any network or a phone hotspot), then move it to the switch:
 
 1. Flash **Raspberry Pi OS Lite (64-bit), Trixie** with Raspberry Pi Imager: hostname, user,
-   SSH with public-key authentication only, no Wi-Fi.
+   SSH with password authentication, no Wi-Fi. Before the acceptance runs every node must be
+   key-only (NF-VLT-10): copy the laptop's key and run `sudo ./deploy/ssh_key_only.sh` on the
+   node (`deployment.md`).
 2. On the Pi, with internet:
 
 ```bash

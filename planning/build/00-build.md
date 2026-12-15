@@ -2,7 +2,7 @@
 stage: control
 owner: build
 status: in_progress
-revision: 81
+revision: 82
 created: 2026-11-02T15:27
 updated: 2026-12-15T15:00
 input: problem statement (chat)
@@ -153,9 +153,11 @@ register: —
 | 2026-12-10 12:00 | VLT | concept | accepted | the sponsor accepted v10 (chat): `VLT/20-concept.v10.md` rev 1, status done, current concept version 0.10 — the chain statistics' `end_to_end` covers the whole T1 chain: new stages `frame_wait` (measured interval to the previous frame of the same camera, 13 ms) and `mirror_settle` (1 ms from the budget), compared with the unchanged 45 ms; v9 compared exposure → applied with 45 ms and hid up to 14 ms. New per-update check `frame_wait` > 13 ms. Code follows on branch `vlt/chain-frame-wait` (from main). |
 | 2026-12-10 12:30 | VLT | synthesis | slice done | v10: chain statistics over the whole T1 chain — `frame_wait` from the measured frame interval, `mirror_settle` 1 ms, end to end against 45 ms; `frame_wait` > 13 ms check (D-72). 261 tests green. Synthesis rev 22 |
 | 2026-12-15 15:00 | VLT | synthesis | user decision | target OS of every Pi node is Raspberry Pi OS Lite 64-bit Trixie (Debian 13, Python 3.13), the same release on all nodes; D-12 changed from Bookworm. Deployment on branch `fix/deployment`: static address plan `deploy/network.toml` (NF-VLT-28), node configuration `/etc/vlt/config.toml`, setup online once per node, README updated. Synthesis rev 25, deployment.md rev 7 |
+| 2026-12-15 15:30 | VLT | Director | user decision | SSH on the Pi nodes with password login during setup and development; every node switches to key-only with `deploy/ssh_key_only.sh` before the acceptance runs (NF-VLT-10, ADR-VLT-014 unchanged). Open item added. deployment.md rev 8 |
 
 ## Open items for the Director
 
+- **Before the acceptance runs:** switch every Pi node to key-only SSH (`deploy/ssh_key_only.sh`, `deployment.md` *SSH key-only switch*). Password login is allowed only during setup and development (user decision 2026-12-15); NF-VLT-10's acceptance check refuses it.
 - Concept done 2026-11-19 (rev 35). Next: synthesis, starting with S1 (walking skeleton, hardware-free), S7 right after.
 - ~~Concept revision needed before the S1 merge~~ — done: `VLT/20-concept.v3.md` accepted 2026-12-05. The v3 port and message items were approved by all three teams on 2026-12-05.
 - Concept v4 accepted 2026-12-05 (version 0.4); synthesis synced to v4 (rev 4, OQ-19 keys in `Config`). Concept v5 accepted 2026-12-05 (current, version 0.5: ADR-VLT-028 Detector in front of markers); code synced in synthesis rev 5 (S2c). Still open: A-9 (camera second mark, options a/b/c, before the NF-VLT-5 measurement) and OQ-18 (moved-camera calibration revocation, before S2; for v5).
