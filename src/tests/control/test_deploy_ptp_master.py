@@ -85,6 +85,9 @@ class ServiceDirectories(unittest.TestCase):
                     if arg.startswith(prefix):
                         with self.subTest(unit=unit, arg=arg):
                             self.assertIn(line, text.splitlines())
+            with self.subTest(unit=unit, dir="/run/vlt"):
+                # ClockStatus binds pmc's socket in $RUNTIME_DIRECTORY (pmc's default is root-only)
+                self.assertIn("RuntimeDirectory=vlt", text.splitlines())
 
 
 class SetupScript(unittest.TestCase):

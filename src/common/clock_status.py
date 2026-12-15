@@ -5,6 +5,10 @@ ADR-VLT-002). A helper process keeps one `pmc` running in interactive mode (mana
 socket stays open), asks it every 20 ms for the offset and port state, and publishes the
 result in shared memory. The loop process only reads that memory: `sync()` never blocks
 and no thread runs in the loop process (D-3, §12 NF-VLT-33).
+
+The node runs as an unprivileged user (`vlt`). `pmc` therefore asks ptp4l's read-only
+management socket (GET only, open to every user) and binds its own socket in the service's
+runtime directory instead of its root-only default `/var/run/pmc.<pid>`.
 """
 
 from __future__ import annotations
@@ -14,12 +18,15 @@ import os
 import re
 import select
 import subprocess
+import tempfile
 import time
 from typing import NamedTuple
 
 from common.types import MonoNs, Ns
 
-PMC_COMMAND = ("pmc", "-u", "-b", "0")
+PTP4L_RO_SOCKET = "/var/run/ptp4lro"      # ptp4l's read-only management socket (linuxptp >= 3.1)
+PMC_SOCKET = "{pmc_socket}"                # replaced by pmc_socket_path() in the helper process
+PMC_COMMAND = ("pmc", "-u", "-b", "0", "-s", PTP4L_RO_SOCKET, "-i", PMC_SOCKET)
 _QUERY = b"GET TIME_STATUS_NP\nGET PORT_DATA_SET\n"
 _OFFSET_RE = re.compile(r"master_offset\s+(-?\d+)")
 _GM_RE = re.compile(r"gmPresent\s+(true|false)")
@@ -60,12 +67,37 @@ def _publish(shm, offset_ns: int, locked: bool) -> None:
     shm[_VERSION] += 1
 
 
+def pmc_socket_path(pid: int | None = None) -> str:
+    """Where `pmc` binds its own socket: the systemd runtime directory of the service
+    (`RuntimeDirectory=vlt` sets $RUNTIME_DIRECTORY), else the temp directory."""
+    base = os.environ.get("RUNTIME_DIRECTORY", "").split(":")[0] or tempfile.gettempdir()
+    return os.path.join(base, f"vlt-pmc.{os.getpid() if pid is None else pid}")
+
+
+def resolve_command(cmd: tuple[str, ...], pid: int | None = None) -> tuple[tuple[str, ...], str | None]:
+    """`cmd` with PMC_SOCKET replaced, and that socket path (None if `cmd` has no placeholder)."""
+    if PMC_SOCKET not in cmd:
+        return tuple(cmd), None
+    sock = pmc_socket_path(pid)
+    return tuple(sock if a == PMC_SOCKET else a for a in cmd), sock
+
+
+def _remove(path: str | None) -> None:
+    if path is not None:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 def _poll(cmd: tuple[str, ...], shm, period_s: float, stop) -> None:
     """Helper process: keep `pmc` alive, query it every period, publish complete answers."""
+    cmd, sock = resolve_command(cmd)
     pmc = None
     while not stop.is_set():
         t_next = time.monotonic() + period_s
         if pmc is None or pmc.poll() is not None:
+            _remove(sock)                   # left behind by a killed pmc: bind would fail
             try:
                 pmc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.DEVNULL, bufsize=0)
@@ -95,6 +127,7 @@ def _poll(cmd: tuple[str, ...], shm, period_s: float, stop) -> None:
     if pmc is not None:
         pmc.kill()
         pmc.wait()
+    _remove(sock)
 
 
 class ClockStatus:
