@@ -122,6 +122,7 @@ _PIN = _int(0, 27)          # BCM GPIO of the Pi 3
 _SHARED: dict[str, _Key] = {
     "profile": _Key(_enum("demo", "test"), "demo"),
     "dry_run": _Key(_enum("none", "laser_disabled", "galvo_disabled"), "none"),
+    "aiming_measurement": _Key(_bool, False),       # v11, ADR-VLT-029: test profile only
     "record_session": _Key(_bool, False),
     "cube_size_mm": _Key(_table(("x", "y", "z"), _POSITIVE)),
     "rest_position_mm": _Key(_VEC3),
@@ -174,7 +175,7 @@ _SHARED: dict[str, _Key] = {
     "ports": _Key(_ports, dict(_PORT_DEFAULTS)),
 }
 # Not part of setup_revision: they change no measured or derived data (D-15).
-_OPERATIONAL = frozenset({"dry_run", "record_session", "monitor_host", "monitor_image_rate_hz",
+_OPERATIONAL = frozenset({"dry_run", "aiming_measurement", "record_session", "monitor_host", "monitor_image_rate_hz",
                           "monitor_image_size", "store_images", "log_max_mb", "addresses", "ports",
                           "calibration_timeout_s", "calibration_announce_period_ms"})
 # Per-node keys (D-6); kill_switch_gpio only on the galvo node, and required there.
@@ -253,6 +254,8 @@ def _check_rules(c: dict[str, Any]) -> None:
                            ("laser_timeout_ms", 100), ("effect_watchdog_ms", 500)):
             if c[key] != fixed:
                 raise ConfigError(key, f"fixed to {fixed} in the demo profile")
+    if c["aiming_measurement"] and (c["profile"] != "test" or c["dry_run"] != "none"):
+        raise ConfigError("aiming_measurement", "only with profile = test and dry_run = none (ADR-VLT-029)")
     if c["observation_max_age_ms"] + c["placement_lead_ms"] > c["prediction_horizon_max_ms"]:
         raise ConfigError("observation_max_age_ms",
                           "observation_max_age_ms + placement_lead_ms must be <= prediction_horizon_max_ms")

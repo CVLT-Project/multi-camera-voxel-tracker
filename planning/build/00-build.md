@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 82
+revision: 83
 created: 2026-11-02T15:27
-updated: 2026-12-15T19:30
+updated: 2026-12-15T20:30
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -154,6 +154,7 @@ register: —
 | 2026-12-10 12:30 | VLT | synthesis | slice done | v10: chain statistics over the whole T1 chain — `frame_wait` from the measured frame interval, `mirror_settle` 1 ms, end to end against 45 ms; `frame_wait` > 13 ms check (D-72). 261 tests green. Synthesis rev 22 |
 | 2026-12-15 19:00 | VLT | concept | redo (draft) | concept v11 (version 0.11, rev 1, `status: in_progress`) drafted from v10@1 on the user's request: test configuration *aiming measurement* (key `aiming_measurement`, `profile = test` only) so the aiming error can be measured with the laser on — T6 (F-VLT-26) and the 5 mm arming-check tolerance (F-VLT-31) logged instead of acted on; T3, F-VLT-42, ball loss, latch, kill switch, galvo scan and the galvo node unchanged; NF-VLT-2: only under the laser-safety procedure. ADR-VLT-029 (proposed), CONTEXT rev 23. Also records code drift: EffectSupervisor ignores the v8 keys `aiming_error_max_mm`, `aiming_error_persist_ms`, `effect_watchdog_ms`. Waiting for the sponsor's acceptance; v10@1 stays current; nothing committed |
 | 2026-12-15 19:30 | VLT | concept | accepted | the sponsor accepted v11 (chat): `VLT/20-concept.v11.md` rev 2, status done, current concept version 0.11 — test configuration *aiming measurement* (ADR-VLT-029 accepted, CONTEXT rev 24). Code follows on branch `vlt/aiming-measurement` (from origin/main): Config key, EffectSupervisor (v8 keys + T6 logged), GalvoCalibration (check offsets), ControlNode, PlausibilityChecker. Concept committed before the code (RULES §6) |
+| 2026-12-15 20:30 | VLT | synthesis | slice done | v11 aiming measurement: Config key, EffectSupervisor on the v8 keys with T6 logged instead of alarmed, GalvoCalibration check offsets, ControlNode events, PlausibilityChecker (D-73). 273 tests green. Synthesis rev 25 |
 
 ## Open items for the Director
 

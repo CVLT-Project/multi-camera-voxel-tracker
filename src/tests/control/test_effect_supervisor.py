@@ -12,7 +12,7 @@ from common.galvo_model import GalvoModel
 from common.geometry import CubeGeometry
 from common.messages import GalvoStatus
 from common.sim_clock import SimClock
-from control.effect_supervisor import (AIM_ERROR_PERSIST_NS, EFFECT_WATCHDOG_NS, FRAME_PERIOD_NS, EffectSupervisor)
+from control.effect_supervisor import FRAME_PERIOD_NS, EffectSupervisor
 from control.mode_machine import Mode
 from control.triangulator import Fix
 from tests.control.helpers import MS, T0, Cam, control_config, setup_and_cals
@@ -120,7 +120,7 @@ class EffectSupervisorTest(unittest.TestCase):
                 first = k
                 break
         self.assertIsNotNone(first)
-        self.assertEqual(first * 10 * MS, AIM_ERROR_PERSIST_NS)        # decided at the slot it is due
+        self.assertEqual(first * 10 * MS, self.cfg.get("aiming_error_persist_ms") * MS)   # decided at the slot it is due
         # a measured error ≤ 50 mm ends the episode
         eff = EffectSupervisor(self.cfg, self.models, self.galvo, CubeGeometry(CUBE), self.clock)
         eff.laser_state(self.status(True, self.clock.now()))
@@ -132,6 +132,46 @@ class EffectSupervisorTest(unittest.TestCase):
             good = k == 30
             u = self.obs(t, spot=s if good else floor, cids=tuple(seen) if good else (0, 1))
             self.assertNotEqual(eff.evaluate(u, self.fix(t), Mode.TRACKING).alarm, "aiming_error")
+
+    def misaimed_until_alarm(self, eff, slots=100):
+        """Spot on the floor far off the ball every 10 ms slot; (slot of the T6 alarm, last Effect)."""
+        eff.laser_state(self.status(True, self.clock.now()))
+        t0, e = self.clock.now(), None
+        for k in range(slots):
+            if k:
+                self.clock.advance(10 * MS)
+            t = t0 + k * 10 * MS
+            e = eff.evaluate(self.obs(t, spot=(100.0, 300.0, 0.0), cids=(0, 1)), self.fix(t), Mode.TRACKING)
+            if e.alarm == "aiming_error":
+                return k, e
+        return None, e
+
+    def test_aiming_limits_from_the_configuration(self) -> None:  # v11: the v8 keys, not constants
+        cfg = control_config(profile="test", aiming_error_persist_ms=300)
+        eff = EffectSupervisor(cfg, self.models, self.galvo, CubeGeometry(CUBE), self.clock)
+        k, _ = self.misaimed_until_alarm(eff)
+        self.assertEqual(k, 30)
+        cfg = control_config(profile="test", aiming_error_max_mm=5000.0)
+        eff = EffectSupervisor(cfg, self.models, self.galvo, CubeGeometry(CUBE), self.clock)
+        self.assertIsNone(self.misaimed_until_alarm(eff, slots=80)[0])
+        cfg = control_config(profile="test", effect_watchdog_ms=200)
+        eff = EffectSupervisor(cfg, self.models, self.galvo, CubeGeometry(CUBE), self.clock)
+        eff.laser_state(self.status(True, self.clock.now()))
+        self.clock.advance(201 * MS)
+        self.assertTrue(eff.evaluate({}, None, Mode.CALIBRATING_GALVO).watchdog_expired)
+
+    def test_aiming_measurement_logs_instead_of_alarm(self) -> None:  # v11, ADR-VLT-029
+        cfg = control_config(profile="test", aiming_measurement=True)
+        eff = EffectSupervisor(cfg, self.models, self.galvo, CubeGeometry(CUBE), self.clock)
+        k, e = self.misaimed_until_alarm(eff, slots=80)
+        self.assertIsNone(k)                                             # T6 is not an alarm
+        self.assertGreater(e.aiming_error_mm, 50.0)
+        self.assertGreaterEqual(e.aim_exceeded_ms, 500.0)                # but the episode is measured
+        self.assertIsNone(self.eff.evaluate({}, None, Mode.TRACKING).aim_exceeded_ms)
+        outside = (100.0, 300.0, -40.0)                                  # T3 unchanged: 40 mm below the floor
+        t = self.clock.now()
+        e = eff.evaluate(self.obs(t, spot=outside, cids=(0, 1)), self.fix(t), Mode.TRACKING)
+        self.assertEqual(e.alarm, "spot_outside_cube")
 
     def test_watchdog_tracking(self) -> None:
         self.eff.laser_state(self.status(True, T0))
@@ -152,7 +192,7 @@ class EffectSupervisorTest(unittest.TestCase):
 
     def test_watchdog_from_first_placement_and_scan_measurement(self) -> None:
         self.eff.laser_state(self.status(True, T0))
-        self.clock.advance(EFFECT_WATCHDOG_NS + MS)
+        self.clock.advance(self.cfg.get("effect_watchdog_ms") * MS + MS)
         self.assertTrue(self.eff.evaluate({}, None, Mode.CALIBRATING_GALVO).watchdog_expired)
         eff = EffectSupervisor(self.cfg, self.models, self.galvo, CubeGeometry(CUBE), self.clock)
         t = self.clock.now()
