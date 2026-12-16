@@ -22,7 +22,7 @@ from collections import Counter
 from typing import Any, NamedTuple
 
 from common.camera_model import CameraModel
-from common.config import Config
+from common.config import Config, debug_limit_warning
 from common.galvo_model import GalvoModel
 from common.geometry import CubeGeometry
 from common.messages import CameraCalibration, GalvoStatus, MessageCodec, Observation, Purpose, Target
@@ -87,6 +87,9 @@ class ControlNode:
         self._codec = MessageCodec()
         cube = CubeGeometry(config.get("cube_size_mm"))
         self.gate = ValidityGate(config, self.setup_revision)
+        warning = debug_limit_warning(config)
+        if warning:
+            print(f"[control] {warning}", flush=True)
         self.triangulator = Triangulator({}, cube, config.get("plausibility_px"))
         self.setup = setup
         self._cal_path = galvo_calibration_path

@@ -134,6 +134,23 @@ class ConfigTest(unittest.TestCase):
         data["dry_run"] = "laser_disabled"                   # no spot without the laser: refused
         self.assertConfigError(data, "control", "aiming_measurement")
 
+    def test_debug_calibration_limit(self) -> None:  # test branch only, not concept content
+        from common.config import calibration_limit_px, debug_limit_warning, pose_check_limit_px
+        data = raw()
+        data.pop("debug_calibration_max_reprojection_px", None)
+        off = Config.parse(data, "camera0")
+        self.assertEqual(calibration_limit_px(off), off.get("calibration_max_reprojection_px"))
+        self.assertEqual(pose_check_limit_px(off), off.get("pose_check_max_error_px"))
+        self.assertIsNone(debug_limit_warning(off))
+        data["debug_calibration_max_reprojection_px"] = 2.0
+        on = Config.parse(data, "camera0")
+        self.assertEqual(calibration_limit_px(on), 2.0)
+        self.assertEqual(pose_check_limit_px(on), on.get("pose_check_max_error_px") + 2.0)
+        self.assertIn("DEBUG", debug_limit_warning(on))
+        self.assertEqual(on.setup_items(), off.setup_items())       # galvo's setup_revision unaffected
+        data["debug_calibration_max_reprojection_px"] = 9.0
+        self.assertConfigError(data, "camera0", "debug_calibration_max_reprojection_px")
+
     def test_node_sections(self) -> None:  # D-6
         data = raw()
         data["control"] = {"fusion_period_ms": 5.0}          # shared key in a node section

@@ -166,6 +166,10 @@ _SHARED: dict[str, _Key] = {
     "calibration_timeout_s": _Key(_number(1, 10), 10.0),
     "calibration_max_reprojection_px": _Key(_number(0.1, 0.5), 0.5),
     "calibration_announce_period_ms": _Key(_int(100, 1000), 500),
+    # DEBUG (branch test/camera-integration, not concept content): raises the calibration limit above
+    # F-VLT-12's 0.5 px on the cameras and the control node, and the pose check limit by the same
+    # amount. Unset = off. Operational, so the galvo node's setup_revision is unaffected.
+    "debug_calibration_max_reprojection_px": _Key(_number(0.5, 5.0), None),
     "log_max_mb": _Key(_int(1, 10_000), 50),
     "monitor_host": _Key(_host_port, None),
     "monitor_image_rate_hz": _Key(_number(0, 5), 5.0),
@@ -177,7 +181,8 @@ _SHARED: dict[str, _Key] = {
 # Not part of setup_revision: they change no measured or derived data (D-15).
 _OPERATIONAL = frozenset({"dry_run", "aiming_measurement", "record_session", "monitor_host", "monitor_image_rate_hz",
                           "monitor_image_size", "store_images", "log_max_mb", "addresses", "ports",
-                          "calibration_timeout_s", "calibration_announce_period_ms"})
+                          "calibration_timeout_s", "calibration_announce_period_ms",
+                          "debug_calibration_max_reprojection_px"})
 # Per-node keys (D-6); kill_switch_gpio only on the galvo node, and required there.
 _NODE_KEYS: dict[str, dict[str, _Key]] = {
     n: {"trace_pin": _Key(_PIN, None)} for n in NODES
@@ -245,6 +250,28 @@ class Config:
     def setup_items(self) -> dict[str, Any]:
         """The shared keys that define the setup — input of SetupIdentity.revision."""
         return {k: v for k, v in sorted(self._shared.items()) if k not in _OPERATIONAL}
+
+
+def calibration_limit_px(config: "Config") -> float:
+    """Largest accepted calibration reprojection error: F-VLT-12's limit, or the debug override."""
+    debug = config.get("debug_calibration_max_reprojection_px")
+    return float(config.get("calibration_max_reprojection_px") if debug is None else debug)
+
+
+def pose_check_limit_px(config: "Config") -> float:
+    """Pose check limit; with the debug override the drift margin is kept above the worse calibration."""
+    debug = config.get("debug_calibration_max_reprojection_px")
+    base = float(config.get("pose_check_max_error_px"))
+    return base if debug is None else base + float(debug)
+
+
+def debug_limit_warning(config: "Config") -> str | None:
+    """Start-up warning while the debug override is set, else None."""
+    if config.get("debug_calibration_max_reprojection_px") is None:
+        return None
+    return (f"DEBUG: calibration limit {calibration_limit_px(config):g} px "
+            f"(F-VLT-12: {config.get('calibration_max_reprojection_px'):g} px), pose check limit "
+            f"{pose_check_limit_px(config):g} px; positions are less accurate, not for acceptance runs")
 
 
 def _check_rules(c: dict[str, Any]) -> None:

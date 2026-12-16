@@ -33,6 +33,9 @@ def load_marker_map() -> MarkerMap:
 
 def load_config(node: str = "camera0", **overrides: Any) -> Config:
     data = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    # Tests check the concept's limits: the test branch's debug override in config.toml stays out
+    # unless a test passes it.
+    data.pop("debug_calibration_max_reprojection_px", None)
     data.update(overrides)
     return Config.parse(data, node)
 

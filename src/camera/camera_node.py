@@ -23,7 +23,7 @@ from camera.monitor_image_worker import MonitorImageWorker
 from camera.pose_checker import PoseCheckWorker, PoseChecker
 from common.camera_model import CameraModel
 from common.clock_status import ClockStatus
-from common.config import Config
+from common.config import Config, calibration_limit_px, debug_limit_warning, pose_check_limit_px
 from common.event_log import EventLog
 from common.messages import BallObservation, CameraCalibration, MessageCodec, Observation, SpotObservation
 from common.monitor_link import MonitorLink
@@ -96,9 +96,12 @@ class CameraNode:
             clock=clock,
             session_id=self.session_id,
             setup_revision=setup.revision,
-            max_reprojection_px=float(config.get("calibration_max_reprojection_px")),
+            max_reprojection_px=calibration_limit_px(config),
         )
-        max_pose_err = float(config.get("pose_check_max_error_px"))
+        max_pose_err = pose_check_limit_px(config)
+        warning = debug_limit_warning(config)
+        if warning:
+            print(f"[cam{self.camera_id}] {warning}", flush=True)
         self.pose_checker = PoseChecker(marker_map=marker_map, max_error_px=max_pose_err)
         self.use_pose_worker = bool(use_pose_worker)
         self._pose_worker: PoseCheckWorker | None = (

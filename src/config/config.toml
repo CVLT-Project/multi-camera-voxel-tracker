@@ -6,6 +6,11 @@
 # Camera keys (v4, OQ-19) keep their defaults: calibration_timeout_s = 10,
 # calibration_max_reprojection_px = 0.5, calibration_announce_period_ms = 500.
 
+# DEBUG (branch test/camera-integration only): the hand-placed markers leave the calibration at
+# 0.9-1.5 px rms, above F-VLT-12's 0.5 px. This raises the limit on the cameras and the control node
+# (and the pose check limit to 2 + 2 px) so the chain can be tested. Remove before main.
+debug_calibration_max_reprojection_px = 2.0
+
 profile = "demo"
 
 cube_size_mm = { x = 400.0, y = 400.0, z = 400.0 }

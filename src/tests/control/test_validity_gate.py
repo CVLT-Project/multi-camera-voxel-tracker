@@ -52,6 +52,16 @@ class ValidityGateTest(unittest.TestCase):
         self.assertFalse(self.gate.accept_calibration(foreign))
         self.assertEqual(self.gate.refused_calibrations, 4)
 
+    def test_debug_calibration_limit_accepts_a_worse_calibration(self) -> None:  # test branch only
+        from common.setup_identity import SetupIdentity
+        gate = ValidityGate(control_config(debug_calibration_max_reprojection_px=2.0), self.setup.revision)
+        high = dataclasses.replace(self.cams[0].cal, reprojection_error_px=1.5)
+        high = dataclasses.replace(high, calibration_id=SetupIdentity.calibration_id(high))
+        self.assertTrue(gate.accept_calibration(high))
+        worse = dataclasses.replace(high, reprojection_error_px=2.5)
+        worse = dataclasses.replace(worse, calibration_id=SetupIdentity.calibration_id(worse))
+        self.assertFalse(gate.accept_calibration(worse))
+
     def test_unknown_calibration_discarded(self) -> None:
         cam = self.cams[1]
         self.gate.offer(cam.obs(T0, self.ball))

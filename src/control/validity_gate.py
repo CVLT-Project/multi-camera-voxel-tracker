@@ -15,7 +15,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import NamedTuple
 
-from common.config import Config
+from common.config import Config, calibration_limit_px
 from common.messages import CameraCalibration, Observation
 from common.setup_identity import SetupIdentity
 from common.types import Ns
@@ -42,7 +42,7 @@ class ValidityGate:
         self._setup = setup_revision
         self._max_age_ns = int(config.get("observation_max_age_ms") * 1e6)
         self._skew_ns = int(config.get("exposure_skew_max_ms") * 1e6)
-        self._max_reproj = float(config.get("calibration_max_reprojection_px"))
+        self._max_reproj = calibration_limit_px(config)
         self.calibrations: dict[int, CameraCalibration] = {}      # validated, per camera
         self._latest: dict[int, Observation] = {}
         self.refused_calibrations = 0

@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from common.config import Config
+from common.config import Config, pose_check_limit_px
 from common.messages import NODES, CameraCalibration, GalvoStatus, MessageCodec, MonitorMessage, Observation, \
     Rejected, Target
 from monitor.chain import LaptopChain
@@ -75,7 +75,7 @@ class MonitorServer:
         image = json.loads(camera_profile.read_text())["image"]              # D-64: sensor size
         self._overlay = FusedOverlay((image["width_px"], image["height_px"]), config.get("ball_radius_mm"))
         self._offset_limit_ms = config.get("clock_sync_limit_ms")
-        self._pose_limit_px = config.get("pose_check_max_error_px")
+        self._pose_limit_px = pose_check_limit_px(config)
         self._store_images = config.get("store_images")
         self._aim_limit_mm = config.get("aiming_error_max_mm")
         self._laser_timeout_ms = float(config.get("laser_timeout_ms"))
