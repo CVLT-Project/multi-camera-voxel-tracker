@@ -217,6 +217,84 @@ changes are not sent. The SSH user defaults to the node name (`-User` to change 
 password SSH each node asks twice, after the key-only switch not at all. A new OS package still
 needs the node online (`setup_pi.sh` fails at step 1 and says so).
 
+### Debug settings (branch `test/camera-integration` only)
+
+The integration-test branch carries debug changes so the chain can run on the rig before the open
+problems in [`debug-open-problems.md`](debug-open-problems.md) are solved. They make positions less
+accurate and switch off protections: **not for acceptance runs, and all of them must be removed
+before anything is merged to `main`**.
+
+| Setting | Where | Effect |
+| --- | --- | --- |
+| `debug_calibration_max_reprojection_px = 5.0` in `src/config/config.toml` | cameras, control node, monitor | Calibration accepted up to 5 px rms instead of 0.5 px (F-VLT-12); pose check limit 2 + 5 = 7 px. Each node prints a `DEBUG: calibration limit …` line at start |
+| `debug_pose_check_warn_only = true` in `src/config/config.toml` | cameras | A failed pose check only logs `camera_moved` with `ignored: true`; the camera stays calibrated. A camera that really moved gives wrong positions until it is restarted |
+| `--debug-markers` (start option of `camera.camera_node`) | one camera | Draws the ArUco marker boxes into the monitor image and saves annotated frames; costs frame rate, off by default |
+| `_REPROJ_MAX_PX = 5.0` in `src/common/messages.py` (code) | all nodes | The message codec lets calibrations up to 5 px through, so the control node can apply the debug limit |
+| Monitor image worker thread, relative ball detector (code) | cameras | See `debug-open-problems.md` problems 5 and 6 |
+
+**Switching a setting on or off for all cameras:** edit `src/config/config.toml` (comment the line
+out or set `false`), commit, then update the cameras. `config.toml` changed, so the update also
+rewrites `/etc/vlt/config.toml` on each node and restarts the service:
+
+```powershell
+.\deploy\update_nodes.ps1 -Nodes camera0,camera1   # only the cameras that are connected
+```
+
+Check on the node that the start-up line matches (`DEBUG: …` present or gone):
+
+```bash
+journalctl -u vlt-camera@0 -n 40 | grep DEBUG
+```
+
+**For one camera only, without a commit:** edit `/etc/vlt/config.toml` on that node and restart it
+(the next update that changes `config.toml` overwrites the edit):
+
+```bash
+sudo nano /etc/vlt/config.toml                # e.g. debug_pose_check_warn_only = false
+sudo systemctl restart vlt-camera@0
+```
+
+**Control node:** it was set up without `setup_pi.sh`, has no git and reads
+`/opt/vlt/multi-camera-voxel-tracker/src/config/config.toml` directly, which holds its hand-edited
+`192.168.50.x` addresses: never copy the repository's `config.toml` over it. Copy the changed source
+files and set the debug line by hand (laptop, from the repository):
+
+```powershell
+scp src/common/config.py src/common/messages.py src/control/validity_gate.py src/control/control_node.py control@192.168.50.20:/tmp/
+```
+
+On the control node:
+
+```bash
+D=/opt/vlt/multi-camera-voxel-tracker/src
+sudo cp /tmp/config.py /tmp/messages.py $D/common/ && sudo cp /tmp/validity_gate.py /tmp/control_node.py $D/control/
+grep -n "debug_calibration_max_reprojection_px" $D/config/config.toml   # add or edit the line above `profile = ...`
+sudo systemctl restart vlt-control
+journalctl -u vlt-control -n 30 | grep DEBUG    # [control] DEBUG: calibration limit 5 px …
+```
+
+`debug_pose_check_warn_only` is not needed on the control node.
+
+**Monitor (laptop):** it reads the repository's `src/config/config.toml`; restart it after a change
+(`cd src && python3 -m monitor.monitor_server`).
+
+**Marker drawing (`--debug-markers`) on one camera:** a systemd drop-in adds the option; removing
+the drop-in switches it off again.
+
+```bash
+sudo mkdir -p /etc/systemd/system/vlt-camera@0.service.d
+sudo tee /etc/systemd/system/vlt-camera@0.service.d/debug-markers.conf >/dev/null <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 -m camera.camera_node --camera-id %i --config /etc/vlt/config.toml --marker-map /opt/vlt/multi-camera-voxel-tracker/src/config/marker_map_400mm.json --profile /opt/vlt/multi-camera-voxel-tracker/src/config/camera_profile.json --log-dir /var/log/vlt --debug-markers
+EOF
+sudo systemctl daemon-reload && sudo systemctl restart vlt-camera@0
+
+# off again
+sudo rm /etc/systemd/system/vlt-camera@0.service.d/debug-markers.conf
+sudo systemctl daemon-reload && sudo systemctl restart vlt-camera@0
+```
+
 The physical setup (cube, camera mounts, printing and measuring the markers, trace pin) is described
 in [`src/camera/README.md`](src/camera/README.md) §4. Provisioning of the galvo node is not
 scripted yet; it needs `192.168.50.30` on its Ethernet port.
