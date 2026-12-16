@@ -6,6 +6,14 @@ the control node's observation port, CameraCalibration to its calibration port (
 
 from __future__ import annotations
 
+import os
+
+# Test branch: NumPy's OpenBLAS (and OpenMP) worker threads busy-wait between calls. On the rig
+# that cost the Pi 3 a whole core of system time and starved ptp4l (clock offset 0.4-0.6 ms instead
+# of < 0.1 ms). One thread each; must be set before NumPy and OpenCV are imported.
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+
 import base64
 import json
 import secrets

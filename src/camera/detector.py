@@ -74,6 +74,7 @@ class Detector:
         self.min_fill = float(img_cfg.get("ball_min_fill", 0.85))
         self.min_circle_fill = float(img_cfg.get("ball_min_circle_fill", 0.75))
         self._open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        self.max_ball_candidates = int(img_cfg.get("ball_max_candidates", 3))
         self._open_kernel_c = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
 
         self._min_ball_area = float(np.pi * (self.min_ball_radius_px ** 2) * 0.65)
@@ -593,16 +594,23 @@ class Detector:
         scale_x = w / float(cw)
         scale_y = h / float(ch)
         max_dim_c = int(np.ceil((self.max_ball_radius_px * 2.5) / min(scale_x, scale_y))) + 4
-        min_dim_c = max(2, int(self.min_ball_radius_px * 2.0 * 0.6 / max(scale_x, scale_y)))
+        # at least 70 % of the smallest ball diameter: noise clumps at gain 8 stay out
+        min_dim_c = max(3, int(round(self.min_ball_radius_px * 2.0 * 0.7 / max(scale_x, scale_y))))
 
         rois: list[tuple[int, int, int, int]] = []
+        fills: list[float] = []
+        corners: list[int] = []                    # a disc leaves the box corners empty, a square not
         for cnt in contours_c:
             bx, by, bw, bh = cv2.boundingRect(cnt)
             if min(bw, bh) < min_dim_c or bw > max_dim_c or bh > max_dim_c:
                 continue
             # a disc: not elongated, fills its box (pi/4); marker frame fragments are thin L shapes
-            if max(bw, bh) > 2 * min(bw, bh) or cv2.countNonZero(self._ball_c[by:by + bh, bx:bx + bw]) < 0.55 * bw * bh:
+            n_px = cv2.countNonZero(self._ball_c[by:by + bh, bx:bx + bw])
+            if max(bw, bh) > 2 * min(bw, bh) or n_px < 0.55 * bw * bh:
                 continue
+            fills.append(n_px / float(bw * bh))
+            box = self._ball_c[by:by + bh, bx:bx + bw]
+            corners.append(int(box[0, 0] > 0) + int(box[0, -1] > 0) + int(box[-1, 0] > 0) + int(box[-1, -1] > 0))
             fx0 = int(bx * scale_x)
             fy0 = int(by * scale_y)
             fx1 = int(np.ceil((bx + bw) * scale_x))
@@ -613,11 +621,23 @@ class Detector:
         if not rois:
             return None
 
+        # Each candidate separately: merging joined the ball with nearby marker frames. At most
+        # ball_max_candidates per frame (the rig's dark, noisy image gave ~37, 90 ms per frame on the
+        # Pi): the one holding the last ball position first, then the most disc-like (a disc fills
+        # pi/4 of its box and none of its corners, a square all of it) (test branch).
+        prev = self._prev_ball
+        def rank(i: int) -> tuple[int, int, float]:
+            x0, y0, x1, y1 = rois[i]
+            holds_prev = prev is not None and x0 <= prev[0] < x1 and y0 <= prev[1] < y1
+            return (0 if holds_prev else 1, corners[i], abs(fills[i] - np.pi / 4.0))
+        order = sorted(range(len(rois)), key=rank)[: self.max_ball_candidates]
         best_ball: tuple[float, float, float] | None = None
         best_r = 0.0
-        # Each candidate separately: merging joined the ball with nearby marker frames (test branch).
-        for x0, y0, x1, y1 in rois:
+        for i in order:
+            x0, y0, x1, y1 = rois[i]
             cand = self._detect_ball_in_roi(img, x0, y0, x1, y1, spot_uv)
+            if cand is not None and prev is not None and rank(i)[0] == 0:
+                return cand                                    # tracked ball found where it was
             if cand is not None and cand[2] > best_r:
                 best_r = cand[2]
                 best_ball = cand

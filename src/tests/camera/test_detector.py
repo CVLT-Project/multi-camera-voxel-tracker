@@ -259,6 +259,39 @@ class DetectorTests(unittest.TestCase):
         self.assertLess(abs(res.ball[0] - 300.0), 1.5)
         self.assertLess(abs(res.ball[2] - 12.5), 1.5)
 
+    def test_noisy_scene_checks_few_candidates(self) -> None:
+        """Rig run: the dark image at gain 8 gave ~37 candidate regions per frame (90 ms on the Pi).
+        At most ball_max_candidates are checked, the one at the last ball position first."""
+        import numpy as np
+        from camera.frame_source import Frame
+
+        rng = np.random.default_rng(8)
+        det = Detector(self.profile)
+        calls = [0]
+        orig = det._detect_ball_in_roi
+        def counted(*a, **k):
+            calls[0] += 1
+            return orig(*a, **k)
+        det._detect_ball_in_roi = counted  # type: ignore[method-assign]
+        found = 0
+        det._prev_ball = None
+        for i in range(20):
+            det._prev_ball = None                                  # every frame a new search
+            img = self._dim_scene(rng, (320.0, 240.0, 12.5), peak=90.0).astype(np.float32)
+            for _ in range(40):                    # bright solid squares, larger than the ball
+                y, x = int(rng.integers(5, 440)), int(rng.integers(5, 600))
+                if abs(x - 310) < 45 and abs(y - 230) < 45:
+                    continue
+                side = int(rng.integers(26, 36))
+                img[y:y + side, x:x + side] += 45.0
+            fr = Frame(seq=i, image=np.clip(img, 0, 255).astype(np.uint8), t_exposure_ns=1_000_000_000 + i * 12_500_000,
+                       t_readout_ns=1_010_000_000 + i * 12_500_000, exposure_us=2000, analogue_gain=8.0)
+            res = det.detect(fr, lambda _v: 0)
+            if res.ball is not None and abs(res.ball[0] - 320.0) < 1.5 and abs(res.ball[1] - 240.0) < 1.5:
+                found += 1
+        self.assertLessEqual(calls[0], 3 * 20)
+        self.assertGreaterEqual(found, 19)
+
     def test_dim_scene_without_ball_finds_nothing(self) -> None:
         import numpy as np
         from camera.frame_source import Frame
