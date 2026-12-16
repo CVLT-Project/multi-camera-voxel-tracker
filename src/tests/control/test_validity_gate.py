@@ -113,6 +113,15 @@ class ValidityGateTest(unittest.TestCase):
         self.assertEqual(set(res.usable), {1})
         self.assertEqual(res.excluded[0], "skew")
 
+    def test_debug_observation_age_raises_age_and_skew(self) -> None:  # test branch only
+        gate = ValidityGate(control_config(debug_observation_max_age_ms=150.0), self.setup.revision)
+        for cid in (0, 1):
+            self.assertTrue(gate.accept_calibration(self.cams[cid].cal))
+        gate.offer(self.cams[0].obs(T0, self.ball))
+        gate.offer(self.cams[1].obs(T0 + 90 * MS, self.ball))                  # 90 ms skew
+        self.assertEqual(set(gate.evaluate(T0 + 150 * MS).usable), {0, 1})
+        self.assertEqual(gate.evaluate(T0 + 150 * MS + 1).excluded[0], "too_old")
+
     def test_status_per_camera(self) -> None:
         self._ready(0, 1, 2)
         self.gate.offer(self.cams[0].obs(T0, self.ball))

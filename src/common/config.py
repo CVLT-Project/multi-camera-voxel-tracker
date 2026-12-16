@@ -171,6 +171,7 @@ _SHARED: dict[str, _Key] = {
     # amount. Unset = off. Operational, so the galvo node's setup_revision is unaffected.
     "debug_calibration_max_reprojection_px": _Key(_number(0.5, 5.0), None),
     "debug_pose_check_warn_only": _Key(_bool, False),
+    "debug_observation_max_age_ms": _Key(_number(25, 200), None),
     "log_max_mb": _Key(_int(1, 10_000), 50),
     "monitor_host": _Key(_host_port, None),
     "monitor_image_rate_hz": _Key(_number(0, 5), 5.0),
@@ -183,7 +184,8 @@ _SHARED: dict[str, _Key] = {
 _OPERATIONAL = frozenset({"dry_run", "aiming_measurement", "record_session", "monitor_host", "monitor_image_rate_hz",
                           "monitor_image_size", "store_images", "log_max_mb", "addresses", "ports",
                           "calibration_timeout_s", "calibration_announce_period_ms",
-                          "debug_calibration_max_reprojection_px", "debug_pose_check_warn_only"})
+                          "debug_calibration_max_reprojection_px", "debug_pose_check_warn_only",
+                          "debug_observation_max_age_ms"})
 # Per-node keys (D-6); kill_switch_gpio only on the galvo node, and required there.
 _NODE_KEYS: dict[str, dict[str, _Key]] = {
     n: {"trace_pin": _Key(_PIN, None)} for n in NODES
@@ -266,6 +268,20 @@ def pose_check_limit_px(config: "Config") -> float:
     return base if debug is None else base + float(debug)
 
 
+def observation_age_limits_ms(config: "Config") -> tuple[float, float, float]:
+    """(observation max age, exposure skew, prediction horizon) in ms. DEBUG (test branch):
+    debug_observation_max_age_ms raises all three, the horizon to age + placement_lead_ms."""
+    age = float(config.get("observation_max_age_ms"))
+    skew = float(config.get("exposure_skew_max_ms"))
+    horizon = float(config.get("prediction_horizon_max_ms"))
+    debug = config.get("debug_observation_max_age_ms")
+    if debug is None:
+        return age, skew, horizon
+    debug = float(debug)
+    return (max(age, debug), max(skew, debug),
+            max(horizon, debug + float(config.get("placement_lead_ms"))))
+
+
 def debug_limit_warning(config: "Config") -> str | None:
     """Start-up warning while a debug override is set, else None."""
     parts = []
@@ -274,6 +290,11 @@ def debug_limit_warning(config: "Config") -> str | None:
                      "stays calibrated; a moved camera gives wrong positions")
     if config.get("debug_calibration_max_reprojection_px") is not None:
         parts.append(_debug_calibration_text(config))
+    if config.get("debug_observation_max_age_ms") is not None:
+        age, skew, horizon = observation_age_limits_ms(config)
+        parts.append(f"DEBUG: observations used up to {age:g} ms old (skew {skew:g} ms, prediction "
+                     f"horizon {horizon:g} ms) instead of {config.get('observation_max_age_ms'):g} ms; "
+                     f"the laser lags the moving ball")
     return "; ".join(parts) or None
 
 

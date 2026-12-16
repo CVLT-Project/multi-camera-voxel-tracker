@@ -228,6 +228,7 @@ before anything is merged to `main`**.
 | --- | --- | --- |
 | `debug_calibration_max_reprojection_px = 5.0` in `src/config/config.toml` | cameras, control node, monitor | Calibration accepted up to 5 px rms instead of 0.5 px (F-VLT-12); pose check limit 2 + 5 = 7 px. Each node prints a `DEBUG: calibration limit …` line at start |
 | `debug_pose_check_warn_only = true` in `src/config/config.toml` | cameras | A failed pose check only logs `camera_moved` with `ignored: true`; the camera stays calibrated. A camera that really moved gives wrong positions until it is restarted |
+| `debug_observation_max_age_ms = 150.0` in `src/config/config.toml` | control node | Observations are used up to 150 ms old instead of 25 ms; the allowed skew between cameras and the prediction horizon rise with it. Needed while the cameras take 16–76 ms per frame; the laser lags the moving ball |
 | `--debug-markers` (start option of `camera.camera_node`) | one camera | Draws the ArUco marker boxes into the monitor image and saves annotated frames; costs frame rate, off by default |
 | `_REPROJ_MAX_PX = 5.0` in `src/common/messages.py` (code) | all nodes | The message codec lets calibrations up to 5 px through, so the control node can apply the debug limit |
 | Monitor image worker thread, relative ball detector (code) | cameras | See `debug-open-problems.md` problems 5 and 6 |
@@ -260,17 +261,17 @@ sudo systemctl restart vlt-camera@0
 files and set the debug line by hand (laptop, from the repository):
 
 ```powershell
-scp src/common/config.py src/common/messages.py src/control/validity_gate.py src/control/control_node.py control@192.168.50.20:/tmp/
+scp src/common/config.py src/common/messages.py src/control/validity_gate.py src/control/target_builder.py src/control/control_node.py control@192.168.50.20:/tmp/
 ```
 
 On the control node:
 
 ```bash
 D=/opt/vlt/multi-camera-voxel-tracker/src
-sudo cp /tmp/config.py /tmp/messages.py $D/common/ && sudo cp /tmp/validity_gate.py /tmp/control_node.py $D/control/
-grep -n "debug_calibration_max_reprojection_px" $D/config/config.toml   # add or edit the line above `profile = ...`
+sudo cp /tmp/config.py /tmp/messages.py $D/common/ && sudo cp /tmp/validity_gate.py /tmp/target_builder.py /tmp/control_node.py $D/control/
+grep -n "^debug_" $D/config/config.toml        # add or edit the debug lines above `profile = ...`
 sudo systemctl restart vlt-control
-journalctl -u vlt-control -n 30 | grep DEBUG    # [control] DEBUG: calibration limit 5 px …
+journalctl -u vlt-control -n 30 | grep DEBUG    # [control] DEBUG: calibration limit 5 px …; observations used up to 150 ms old …
 ```
 
 `debug_pose_check_warn_only` is not needed on the control node.

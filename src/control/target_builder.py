@@ -17,7 +17,7 @@ SCAN and CHECK send GalvoCalibration's command as is.
 from __future__ import annotations
 
 from common.clock_status import ClockStatus
-from common.config import Config
+from common.config import Config, observation_age_limits_ms
 from common.galvo_model import GalvoModel
 from common.messages import Purpose, Target
 from common.types import Ns, Vec3
@@ -34,7 +34,7 @@ class TargetBuilder:
         self._clock = clock
         self._lead_ns = int(config.get("placement_lead_ms") * 1e6)
         self._period_ns = int(config.get("fusion_period_ms") * 1e6)
-        self._horizon_ns = int(config.get("prediction_horizon_max_ms") * 1e6)
+        self._horizon_ns = int(observation_age_limits_ms(config)[2] * 1e6)   # DEBUG override possible
         size = config.get("cube_size_mm")
         self.centre: Vec3 = (size[0] / 2.0, size[1] / 2.0, size[2] / 2.0)
         self._seq = 0

@@ -22,7 +22,7 @@ from collections import Counter
 from typing import Any, NamedTuple
 
 from common.camera_model import CameraModel
-from common.config import Config, debug_limit_warning
+from common.config import Config, debug_limit_warning, observation_age_limits_ms
 from common.galvo_model import GalvoModel
 from common.geometry import CubeGeometry
 from common.messages import CameraCalibration, GalvoStatus, MessageCodec, Observation, Purpose, Target
@@ -111,7 +111,7 @@ class ControlNode:
         self.modes = ModeMachine(config, log)
         self.builder = TargetBuilder(config, session_id, self.setup_revision, clock)
         self.builder.model = self.galvo_model
-        self._horizon_ns = int(config.get("prediction_horizon_max_ms") * 1e6)
+        self._horizon_ns = int(observation_age_limits_ms(config)[2] * 1e6)   # DEBUG override possible
         self._measuring = bool(config.get("aiming_measurement"))                # v11, ADR-VLT-029
         self._configuration = "aiming_measurement" if self._measuring else _CONFIGURATION[config.get("dry_run")]
         self._aim_persist_ms = float(config.get("aiming_error_persist_ms"))

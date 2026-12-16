@@ -12,6 +12,9 @@
 debug_calibration_max_reprojection_px = 5.0
 # DEBUG (test branch): a failed pose check only logs camera_moved (ignored), the camera stays calibrated.
 debug_pose_check_warn_only = true
+# DEBUG (test branch): the control node uses observations up to this age (and skew; horizon = age + lead)
+# while the cameras need 16-76 ms per frame instead of ~5 ms. Only the control node reads it.
+debug_observation_max_age_ms = 150.0
 
 profile = "demo"
 

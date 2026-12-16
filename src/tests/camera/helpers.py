@@ -37,6 +37,7 @@ def load_config(node: str = "camera0", **overrides: Any) -> Config:
     # unless a test passes it.
     data.pop("debug_calibration_max_reprojection_px", None)
     data.pop("debug_pose_check_warn_only", None)
+    data.pop("debug_observation_max_age_ms", None)
     data.update(overrides)
     return Config.parse(data, node)
 
