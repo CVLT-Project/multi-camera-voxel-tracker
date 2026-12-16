@@ -184,6 +184,73 @@ class DetectorTests(unittest.TestCase):
         self.assertLess(abs(res.spot[0] - 420.0), 1.5)
         self.assertLess(abs(res.spot[1] - 260.0), 1.5)
 
+    def _dim_scene(self, rng, ball: tuple[float, float, float] | None, peak: float = 100.0, bg: float = 45.0):
+        """Room light as measured on the rig (debug-open-problems.md #5): the ball peaks at about
+        100 luma with a darker rim (Lambert shading), grey background, sensor noise at gain 8."""
+        import numpy as np
+
+        yy, xx = np.mgrid[0:480, 0:640].astype(np.float32)
+        img = np.full((480, 640), bg, np.float32) + 0.02 * (xx - 320)       # uneven room light
+        if ball is not None:
+            u, v, r = ball
+            d2 = ((xx - u) ** 2 + (yy - v) ** 2) / (r * r)
+            inside = d2 < 1.0
+            img[inside] = bg + (peak - bg) * (0.35 + 0.65 * np.sqrt(1.0 - d2[inside]))
+        img += rng.normal(0.0, 4.0, img.shape)
+        g = np.clip(img, 0, 255).astype(np.uint8)
+        return np.dstack([g, g, g])
+
+    def test_dim_ball_in_room_light(self) -> None:
+        """The ball at 76-103 luma (below the old fixed threshold of 150) is found with its full radius."""
+        import numpy as np
+        from camera.frame_source import Frame
+
+        rng = np.random.default_rng(5)
+        det = Detector(self.profile)
+        found, errs, radii = 0, [], []
+        for i in range(60):
+            u, v, r = 200.0 + 4.0 * i, 180.0 + 1.5 * i, 12.5
+            img = self._dim_scene(rng, (u, v, r), peak=float(rng.uniform(76, 103)))
+            fr = Frame(seq=i, image=img, t_exposure_ns=1_000_000_000 + i * 100_000_000,
+                       t_readout_ns=1_010_000_000 + i * 100_000_000, exposure_us=2000, analogue_gain=8.0)
+            res = det.detect(fr, lambda _v: 0)
+            if res.ball is not None:
+                found += 1
+                errs.append(max(abs(res.ball[0] - u), abs(res.ball[1] - v)))
+                radii.append(res.ball[2])
+        self.assertGreaterEqual(found, 58)
+        self.assertLess(max(errs), 1.0)
+        self.assertLess(abs(float(np.median(radii)) - 12.5), 1.5)
+
+    def test_dim_ball_with_saturated_spot_on_it(self) -> None:
+        """A laser spot that saturates the sensor must not raise the ball's cut level above the ball."""
+        import numpy as np
+        from camera.frame_source import Frame
+
+        rng = np.random.default_rng(7)
+        det = Detector(self.profile)
+        img = self._dim_scene(rng, (300.0, 250.0, 12.5), peak=90.0)
+        img[247:252, 302:307] = (255, 255, 255)                  # saturated core
+        img[246:253, 301:308][img[246:253, 301:308, 1] < 250] = (255, 60, 60)
+        fr = Frame(seq=0, image=img, t_exposure_ns=1_000_000_000, t_readout_ns=1_010_000_000,
+                   exposure_us=2000, analogue_gain=8.0)
+        res = det.detect(fr, lambda _v: 0)
+        self.assertIsNotNone(res.ball)
+        assert res.ball is not None
+        self.assertLess(abs(res.ball[0] - 300.0), 1.5)
+        self.assertLess(abs(res.ball[2] - 12.5), 1.5)
+
+    def test_dim_scene_without_ball_finds_nothing(self) -> None:
+        import numpy as np
+        from camera.frame_source import Frame
+
+        rng = np.random.default_rng(6)
+        det = Detector(self.profile)
+        for i in range(30):
+            fr = Frame(seq=i, image=self._dim_scene(rng, None), t_exposure_ns=1_000_000_000 + i * 12_500_000,
+                       t_readout_ns=1_010_000_000 + i * 12_500_000, exposure_us=2000, analogue_gain=8.0)
+            self.assertIsNone(det.detect(fr, lambda _v: 0).ball, f"frame {i}")
+
     def test_small_spot_on_ball_detected_at_full_resolution(self) -> None:
         """A sub-3px laser spot sitting on the white ball is still recovered via full-res ball ROI."""
         import cv2

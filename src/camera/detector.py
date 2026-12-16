@@ -52,12 +52,21 @@ class Detector:
     _COARSE_DIV = 3
 
     def __init__(self, profile: dict[str, Any]) -> None:
+        # Test branch: OpenCV's worker threads cost more than they save on the small ball and spot
+        # regions (measured 0.31 ms per frame with 1 thread, 0.41 ms with 4, 0.81 ms with 16).
+        cv2.setNumThreads(1)
         img_cfg = profile.get("image", {})
         self.width = int(img_cfg.get("width_px", 640))
         self.height = int(img_cfg.get("height_px", 480))
         self.min_ball_radius_px = float(img_cfg.get("minimum_ball_diameter_px", 14.0)) / 2.0
         self.max_ball_radius_px = float(img_cfg.get("maximum_ball_diameter_px", 120.0)) / 2.0
         self.ball_luma_thresh = int(img_cfg.get("ball_luma_threshold", 150))
+        # Ball threshold relative to the ball itself (test branch, debug-open-problems.md #5): in room
+        # light the ball peaks at 76-103 luma with a darker rim, so a fixed threshold keeps only its
+        # core. Candidates are what stands out from the background (median luma) by min_contrast;
+        # each is then cut at background + edge_fraction x (its median luma - background).
+        self.ball_min_contrast = float(img_cfg.get("ball_min_contrast", 25))
+        self.ball_edge_fraction = float(img_cfg.get("ball_edge_fraction", 0.5))
         self.spot_red_excess_thresh = int(img_cfg.get("spot_red_excess_threshold", 55))
         self.spot_red_min = int(img_cfg.get("spot_red_min", 170))
         self.min_circularity = float(img_cfg.get("ball_min_circularity", 0.65))
@@ -423,7 +432,9 @@ class Detector:
         """Exact full-resolution ball detection inside ROI [y0:y1, x0:x1]."""
         roi_img = img[y0:y1, x0:x1]
         luma_roi = luma_override if luma_override is not None else cv2.cvtColor(roi_img, cv2.COLOR_RGB2GRAY)
-        _, ball_mask = cv2.threshold(luma_roi, max(0, self.ball_luma_thresh - 1), 255, cv2.THRESH_BINARY)
+        ball_mask = self._relative_ball_mask(luma_roi)
+        if ball_mask is None:
+            return None
 
         if self._regions is not None and self._not_regions is not None and self._ref_u8 is not None and self._known is not None:
             reg_roi = self._regions[y0:y1, x0:x1]
@@ -485,6 +496,39 @@ class Detector:
 
         return best_circle
 
+    def _relative_ball_mask(self, luma_roi: np.ndarray) -> np.ndarray | None:
+        """Mask of the bright candidates in the ROI, each cut at half its own contrast to the background.
+
+        Smoothed against sensor noise (gain up to 8); background = 25th percentile of the ROI (sampled
+        every 2nd pixel), which holds at least a 12 px margin of background around each candidate.
+        """
+        blur = cv2.blur(luma_roi, (3, 3))
+        flat = blur[::2, ::2].ravel()
+        k = max(0, flat.size // 4 - 1)
+        bg = float(np.partition(flat, k)[k])
+        _, seed = cv2.threshold(blur, min(254.0, bg + self.ball_min_contrast - 1), 255, cv2.THRESH_BINARY)
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(seed, connectivity=8)
+        if n <= 1:
+            return None
+        mask = np.zeros_like(blur)
+        h, w = blur.shape
+        min_seed_area = max(4, int(self._min_ball_area * 0.15))
+        for idx in range(1, n):
+            if int(stats[idx, cv2.CC_STAT_AREA]) < min_seed_area:
+                continue
+            lx, ty = int(stats[idx, cv2.CC_STAT_LEFT]), int(stats[idx, cv2.CC_STAT_TOP])
+            bw, bh = int(stats[idx, cv2.CC_STAT_WIDTH]), int(stats[idx, cv2.CC_STAT_HEIGHT])
+            # median, not the maximum: a saturated laser spot covers less than half of the ball
+            vals = blur[ty:ty + bh, lx:lx + bw][labels[ty:ty + bh, lx:lx + bw] == idx]
+            level = float(np.partition(vals, vals.size // 2)[vals.size // 2])
+            thr = bg + self.ball_edge_fraction * (level - bg)
+            pad = max(4, max(bw, bh) // 2)
+            sx0, sy0 = max(0, lx - pad), max(0, ty - pad)
+            sx1, sy1 = min(w, lx + bw + pad), min(h, ty + bh + pad)
+            _, part = cv2.threshold(blur[sy0:sy1, sx0:sx1], max(0.0, thr - 1.0), 255, cv2.THRESH_BINARY)
+            cv2.bitwise_or(mask[sy0:sy1, sx0:sx1], part, dst=mask[sy0:sy1, sx0:sx1])
+        return mask if cv2.countNonZero(mask) else None
+
     def _detect_ball(
         self, img: np.ndarray, spot_uv: tuple[float, float] | None
     ) -> tuple[float, float, float] | None:
@@ -492,7 +536,12 @@ class Detector:
         h, w = img.shape[:2]
         ch, cw = self._gray_c.shape
         cv2.cvtColor(self._img_c, cv2.COLOR_RGB2GRAY, dst=self._gray_c)
-        cv2.threshold(self._gray_c, max(0, self.ball_luma_thresh - 1), 255, cv2.THRESH_BINARY, dst=self._ball_c)
+        # Background = median luma of a sparse sample (the ball covers a few % of the image). No blur:
+        # single noisy pixels are dropped below, a candidate needs at least 2x2 coarse pixels.
+        sample = self._gray_c[::4, ::4].ravel()
+        bg = float(np.partition(sample, sample.size // 2)[sample.size // 2])
+        seed = min(254.0, bg + self.ball_min_contrast - 2)
+        cv2.threshold(self._gray_c, seed, 255, cv2.THRESH_BINARY, dst=self._ball_c)
 
         if self._reg_c is not None and self._not_reg_c is not None and self._known_c is not None and self._ref_c is not None:
             coarse_diff = max(1, int(self.ball_diff_thresh) - 2)

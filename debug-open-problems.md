@@ -59,6 +59,8 @@ Status: **fixed in branch** = code is on this branch (not pushed, not reviewed) 
   3. Optics or target: a faster lens (larger aperture), or a brighter / more reflective ball.
   4. Detector redesign: set the threshold from the ball measured at startup (rest position), or detect by difference from a background reference across the whole image instead of an absolute luma threshold. That requires an ADR change (ADR-VLT-028 currently limits the reference to the marker regions).
 
+- **Tried in this branch (solution 4, detector part):** the ball threshold is now relative. A candidate must stand out from the background (median luma) by `ball_min_contrast` (25), and each candidate is cut at half its own contrast (`ball_edge_fraction` 0.5, from its median luma, so a saturated laser spot on the ball doesn't raise the cut). `ball_luma_threshold` is no longer used. In simulated room light (ball 76–103 luma, darker rim, noise σ 4) the ball is found in ≥ 58 of 60 frames, radius within 1.5 px; nothing is found without a ball. Cost on the PC: 0.26 ms per frame instead of 0.17 ms, with OpenCV set to 1 thread (it was slower with more). Still to check on the rig: detection rate, false detections, `camera_action` time. Deviates from the concept (detector: "threshold on luma"); needs an ADR before main.
+
 ## 6. Frame rate below target and loop over its time budget (partly fixed in branch: `41c2463`)
 
 - **Observed:**
