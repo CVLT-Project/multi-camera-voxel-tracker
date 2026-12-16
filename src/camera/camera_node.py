@@ -356,7 +356,9 @@ class CameraNode:
         if now_mono - self._last_image_push_mono < self._image_period_ns:
             return
         self._last_image_push_mono = now_mono
-        job = (frame_seq, t_exp_ns, image, det, (not self.calibrated) or self.debug_markers, now_mono)
+        # Marker boxes and status bar only with --debug-markers (test branch): they cost a second full
+        # ArUco detection per second; the journal's calibration line carries the same numbers.
+        job = (frame_seq, t_exp_ns, image, det, self.debug_markers, now_mono)
         if self._image_worker is not None:
             self._image_worker.submit(job)       # frame images are fresh arrays per capture: no copy needed
         else:
@@ -498,6 +500,7 @@ class CameraNode:
             bgr_raw = cv2.cvtColor(frame.image, cv2.COLOR_RGB2BGR)
             cv2.imwrite(str(out_png), bgr_raw)
 
+        if self.save_images_dir is not None and self.debug_markers:   # annotated copy: debug only
             overlay_img = bgr_raw.copy()
             if det.ball is not None:
                 bx, by, br = int(round(det.ball[0])), int(round(det.ball[1])), max(2, int(round(det.ball[2])))
@@ -618,7 +621,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--save-images", action="store_true", help="Save raw and annotated *_detected.png frames under <log-dir>/frames")
     parser.add_argument("--dump-obs", action="store_true", help="Write emitted Observation JSON lines to <log-dir>/camera<id>_observations.jsonl")
     parser.add_argument("--verbose", action="store_true", help="Print per-frame ball/spot detections to stdout")
-    parser.add_argument("--debug-markers", action="store_true", help="Draw live ArUco marker debug overlay & log 1 Hz marker stats")
+    parser.add_argument("--debug-markers", action="store_true", help="Draw the ArUco marker boxes and status bar into the monitor image, log 1 Hz marker stats, "
+                             "and save annotated *_detected.png copies with --save-images (all off by default)")
     parser.add_argument("--log-dir", type=Path, default=Path("logs"))
     args = parser.parse_args(argv)
 

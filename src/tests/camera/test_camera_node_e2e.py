@@ -190,7 +190,11 @@ class CameraNodeE2ETests(unittest.TestCase):
             saved_pngs = [p for p in (Path(tmp) / "frames").glob("cam0_*.png") if not p.name.endswith("_detected.png")]
             overlay_pngs = list((Path(tmp) / "frames").glob("cam0_*_detected.png"))
             self.assertEqual(len(saved_pngs), 12)
-            self.assertEqual(len(overlay_pngs), 12)
+            self.assertEqual(len(overlay_pngs), 0)                # annotated copies only with --debug-markers
+            dbg = Path(tmp) / "dbg"
+            self.assertEqual(camera_main(["--sim", "--camera-id", "0", "--frames", "3", "--inline-pose",
+                                          "--save-images", "--debug-markers", "--log-dir", str(dbg)]), 0)
+            self.assertEqual(len(list((dbg / "frames").glob("cam0_*_detected.png"))), 3)
 
             rc_moved = camera_main(["--sim", "--camera-id", "1", "--frames", "110", "--moved-after", "3",
                                     "--inline-pose", "--log-dir", tmp])
