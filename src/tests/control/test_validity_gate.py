@@ -62,6 +62,21 @@ class ValidityGateTest(unittest.TestCase):
         worse = dataclasses.replace(worse, calibration_id=SetupIdentity.calibration_id(worse))
         self.assertFalse(gate.accept_calibration(worse))
 
+    def test_worse_calibration_passes_the_codec_and_the_gate_decides(self) -> None:  # test branch only
+        from common.messages import CameraCalibration, MessageCodec
+        from common.setup_identity import SetupIdentity
+        codec = MessageCodec()
+        for err, debug_ok in ((1.5, True), (6.0, False)):
+            cal = dataclasses.replace(self.cams[0].cal, reprojection_error_px=err)
+            cal = dataclasses.replace(cal, calibration_id=SetupIdentity.calibration_id(cal))
+            decoded = codec.decode(codec.encode(cal))
+            self.assertEqual(isinstance(decoded, CameraCalibration), debug_ok, err)
+            if debug_ok:
+                self.assertFalse(self.gate.accept_calibration(decoded))           # 0.5 px without debug
+                debug_gate = ValidityGate(control_config(debug_calibration_max_reprojection_px=5.0),
+                                          self.setup.revision)
+                self.assertTrue(debug_gate.accept_calibration(decoded))
+
     def test_unknown_calibration_discarded(self) -> None:
         cam = self.cams[1]
         self.gate.offer(cam.obs(T0, self.ball))

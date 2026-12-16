@@ -25,6 +25,7 @@ _UINT32_MAX = (1 << 32) - 1
 _FLOAT_MAX = sys.float_info.max
 _ID_CACHE_MAX = 64           # validated ID strings remembered per codec (bounded: a flood of new IDs is re-checked)
 _MARKER_ID_MAX = 49          # DICT_4X4_50 (ADR-VLT-012)
+_REPROJ_MAX_PX = 5.0      # DEBUG: max of debug_calibration_max_reprojection_px (common/config.py)
 _MARKER_COUNT_MIN = 4        # F-VLT-12: >= 4 markers on >= 2 planes
 NODES = frozenset({"camera0", "camera1", "camera2", "control", "galvo"})
 
@@ -569,7 +570,10 @@ class MessageCodec:
             return Rejected("field")
 
         reproj = obj["reprojection_error_px"]
-        if not _is_finite_number(reproj) or not (0.0 <= float(reproj) <= 0.5):
+        # DEBUG (test/camera-integration): the message bound follows the debug config key's maximum
+        # (5 px) instead of F-VLT-12's 0.5 px; ValidityGate still applies the configured limit
+        # (calibration_limit_px: 0.5 px unless debug_calibration_max_reprojection_px is set).
+        if not _is_finite_number(reproj) or not (0.0 <= float(reproj) <= _REPROJ_MAX_PX):
             return Rejected("field")
 
         mcount = obj["marker_count"]
