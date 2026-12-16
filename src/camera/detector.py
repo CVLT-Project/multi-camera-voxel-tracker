@@ -52,9 +52,6 @@ class Detector:
     _COARSE_DIV = 3
 
     def __init__(self, profile: dict[str, Any]) -> None:
-        # Test branch: OpenCV's worker threads cost more than they save on the small ball and spot
-        # regions (measured 0.31 ms per frame with 1 thread, 0.41 ms with 4, 0.81 ms with 16).
-        cv2.setNumThreads(1)
         img_cfg = profile.get("image", {})
         self.width = int(img_cfg.get("width_px", 640))
         self.height = int(img_cfg.get("height_px", 480))
@@ -72,6 +69,12 @@ class Detector:
         self.min_circularity = float(img_cfg.get("ball_min_circularity", 0.65))
         self.ball_diff_thresh = float(img_cfg.get("ball_diff_threshold", 12))
         self.bg_alpha = float(img_cfg.get("background_update_alpha", 0.05))
+        # Shape tests against the white marker frames (test branch): a disc fills its own outline
+        # (a frame is hollow) and its smallest enclosing circle (a square fills only 64 %).
+        self.min_fill = float(img_cfg.get("ball_min_fill", 0.85))
+        self.min_circle_fill = float(img_cfg.get("ball_min_circle_fill", 0.75))
+        self._open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        self._open_kernel_c = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
 
         self._min_ball_area = float(np.pi * (self.min_ball_radius_px ** 2) * 0.65)
         self._max_ball_area = float(np.pi * (self.max_ball_radius_px ** 2) * 1.25)
@@ -482,6 +485,15 @@ class Detector:
             circularity = (4.0 * np.pi * area) / (perim * perim)
             if circularity < self.min_circularity:
                 continue
+            (_, _), r_enc = cv2.minEnclosingCircle(cnt)
+            if area < self.min_circle_fill * np.pi * r_enc * r_enc:
+                continue
+            bx, by, bw, bh = cv2.boundingRect(cnt)
+            inside = np.zeros((bh, bw), np.uint8)
+            cv2.drawContours(inside, [cnt], -1, 255, -1, offset=(-bx, -by))
+            filled = cv2.countNonZero(cv2.bitwise_and(inside, ball_mask[by:by + bh, bx:bx + bw]))
+            if filled < self.min_fill * cv2.countNonZero(inside):
+                continue
             m = cv2.moments(cnt)
             if m["m00"] <= 1e-6:
                 continue
@@ -507,6 +519,7 @@ class Detector:
         k = max(0, flat.size // 4 - 1)
         bg = float(np.partition(flat, k)[k])
         _, seed = cv2.threshold(blur, min(254.0, bg + self.ball_min_contrast - 1), 255, cv2.THRESH_BINARY)
+        cv2.morphologyEx(seed, cv2.MORPH_OPEN, self._open_kernel, dst=seed)    # cut the string off
         n, labels, stats, _ = cv2.connectedComponentsWithStats(seed, connectivity=8)
         if n <= 1:
             return None
@@ -527,6 +540,8 @@ class Detector:
             sx1, sy1 = min(w, lx + bw + pad), min(h, ty + bh + pad)
             _, part = cv2.threshold(blur[sy0:sy1, sx0:sx1], max(0.0, thr - 1.0), 255, cv2.THRESH_BINARY)
             cv2.bitwise_or(mask[sy0:sy1, sx0:sx1], part, dst=mask[sy0:sy1, sx0:sx1])
+        # Remove thin lines (the pendulum string, 2-3 px) so they do not distort the ball's outline.
+        cv2.morphologyEx(mask, cv2.MORPH_OPEN, self._open_kernel, dst=mask)
         return mask if cv2.countNonZero(mask) else None
 
     def _detect_ball(
@@ -560,18 +575,33 @@ class Detector:
         if not cv2.countNonZero(self._ball_c):
             return None
 
-        contours_c, _ = cv2.findContours(self._ball_c, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        # Coarse: cut thin lines (string, 1 coarse px) and drop candidates with a hole: a white marker
+        # frame is a ring around its black code, the ball is solid.
+        cv2.morphologyEx(self._ball_c, cv2.MORPH_OPEN, self._open_kernel_c, dst=self._ball_c)
+        found, hierarchy = cv2.findContours(self._ball_c, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        if not found or hierarchy is None:
+            return None
+        holes: dict[int, float] = {}
+        for i, (_n, _p, _child, parent) in enumerate(hierarchy[0]):
+            if parent >= 0:
+                holes[parent] = holes.get(parent, 0.0) + float(cv2.contourArea(found[i]))
+        contours_c = [c for i, c in enumerate(found) if hierarchy[0][i][3] < 0
+                      and holes.get(i, 0.0) <= 0.1 * max(1.0, float(cv2.contourArea(c)))]
         if not contours_c:
             return None
 
         scale_x = w / float(cw)
         scale_y = h / float(ch)
         max_dim_c = int(np.ceil((self.max_ball_radius_px * 2.5) / min(scale_x, scale_y))) + 4
+        min_dim_c = max(2, int(self.min_ball_radius_px * 2.0 * 0.6 / max(scale_x, scale_y)))
 
         rois: list[tuple[int, int, int, int]] = []
         for cnt in contours_c:
             bx, by, bw, bh = cv2.boundingRect(cnt)
-            if bw < 2 or bh < 2 or bw > max_dim_c or bh > max_dim_c:
+            if min(bw, bh) < min_dim_c or bw > max_dim_c or bh > max_dim_c:
+                continue
+            # a disc: not elongated, fills its box (pi/4); marker frame fragments are thin L shapes
+            if max(bw, bh) > 2 * min(bw, bh) or cv2.countNonZero(self._ball_c[by:by + bh, bx:bx + bw]) < 0.55 * bw * bh:
                 continue
             fx0 = int(bx * scale_x)
             fy0 = int(by * scale_y)
@@ -585,7 +615,8 @@ class Detector:
 
         best_ball: tuple[float, float, float] | None = None
         best_r = 0.0
-        for x0, y0, x1, y1 in _merge_rois(rois):
+        # Each candidate separately: merging joined the ball with nearby marker frames (test branch).
+        for x0, y0, x1, y1 in rois:
             cand = self._detect_ball_in_roi(img, x0, y0, x1, y1, spot_uv)
             if cand is not None and cand[2] > best_r:
                 best_r = cand[2]

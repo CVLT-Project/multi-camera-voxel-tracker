@@ -101,6 +101,25 @@ class DetectorTests(unittest.TestCase):
             self.assertIsNone(res.ball)
             self.assertIsNone(res.spot)
 
+    def test_markers_are_no_ball_without_calibration(self) -> None:
+        """Before calibration there are no marker regions: the white marker frames (hollow, square)
+        must still not be taken for the ball, also in room light."""
+        import numpy as np
+
+        clock = SimClock()
+        scenario = Scenario.swing(duration_s=1.0, t0_ns=clock.now())
+        for scale in (1.0, 0.35):                          # bright, and dimmed to room light
+            sim = SimFrameSource(scenario, 0, self.profile, clock, marker_map=self.marker_map,
+                                 render_markers=True, faults=ImageFaults(no_ball=True, laser_off=True))
+            sim.start()
+            det = Detector(self.profile)
+            for i in range(5):
+                fr = sim.next_frame()
+                assert fr is not None
+                img = np.clip(fr.image.astype(np.float32) * scale, 0, 255).astype(np.uint8)
+                res = det.detect(fr._replace(image=img), sim.row_time_ns)
+                self.assertIsNone(res.ball, f"scale {scale}, frame {i}: {res.ball}")
+
     def test_ball_in_front_of_marker_keeps_full_disc(self) -> None:
         """ADR-VLT-028: the ball stays round while it swings in front of a marker's white margin."""
         clock = SimClock()
