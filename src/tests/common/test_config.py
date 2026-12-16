@@ -151,6 +151,20 @@ class ConfigTest(unittest.TestCase):
         data["debug_calibration_max_reprojection_px"] = 9.0
         self.assertConfigError(data, "camera0", "debug_calibration_max_reprojection_px")
 
+    def test_debug_pose_check_warn_only(self) -> None:  # test branch only, not concept content
+        from common.config import debug_limit_warning
+        data = raw()
+        data.pop("debug_calibration_max_reprojection_px", None)
+        data.pop("debug_pose_check_warn_only", None)
+        off = Config.parse(data, "camera0")
+        self.assertFalse(off.get("debug_pose_check_warn_only"))
+        data["debug_pose_check_warn_only"] = True
+        on = Config.parse(data, "camera0")
+        self.assertIn("pose check", debug_limit_warning(on))
+        self.assertEqual(on.setup_items(), off.setup_items())
+        data["debug_pose_check_warn_only"] = "yes"
+        self.assertConfigError(data, "camera0", "debug_pose_check_warn_only")
+
     def test_node_sections(self) -> None:  # D-6
         data = raw()
         data["control"] = {"fusion_period_ms": 5.0}          # shared key in a node section

@@ -118,6 +118,7 @@ class CameraNode:
         self.calibrated: bool = False
         self.pose_ok: bool = False
         self._moved_latched: bool = False
+        self._pose_warn_only: bool = bool(config.get("debug_pose_check_warn_only"))
         self.calibration: CameraCalibration | None = None
         self.last_pose_error_px: float = 0.0
         self._frame_seq: int = 0
@@ -283,6 +284,17 @@ class CameraNode:
     def _apply_pose_result(self, ok: bool, err_px: float) -> bool:
         self.last_pose_error_px = err_px
         self.pose_ok = ok
+        if not ok and self._pose_warn_only:
+            # DEBUG (test branch): report, but keep the calibration (debug_pose_check_warn_only)
+            self._record_event(
+                "camera_moved",
+                reason="pose_error_exceeded",
+                camera_id=self.camera_id,
+                reprojection_px=round(err_px, 3) if np.isfinite(err_px) else None,
+                ignored=True,
+            )
+            print(f"[cam{self.camera_id}] DEBUG pose check {err_px:.2f} px over the limit: ignored", flush=True)
+            return ok
         if not ok:
             self.calibrated = False
             self._moved_latched = True

@@ -36,6 +36,7 @@ def load_config(node: str = "camera0", **overrides: Any) -> Config:
     # Tests check the concept's limits: the test branch's debug override in config.toml stays out
     # unless a test passes it.
     data.pop("debug_calibration_max_reprojection_px", None)
+    data.pop("debug_pose_check_warn_only", None)
     data.update(overrides)
     return Config.parse(data, node)
 

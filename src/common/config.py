@@ -170,6 +170,7 @@ _SHARED: dict[str, _Key] = {
     # F-VLT-12's 0.5 px on the cameras and the control node, and the pose check limit by the same
     # amount. Unset = off. Operational, so the galvo node's setup_revision is unaffected.
     "debug_calibration_max_reprojection_px": _Key(_number(0.5, 5.0), None),
+    "debug_pose_check_warn_only": _Key(_bool, False),
     "log_max_mb": _Key(_int(1, 10_000), 50),
     "monitor_host": _Key(_host_port, None),
     "monitor_image_rate_hz": _Key(_number(0, 5), 5.0),
@@ -182,7 +183,7 @@ _SHARED: dict[str, _Key] = {
 _OPERATIONAL = frozenset({"dry_run", "aiming_measurement", "record_session", "monitor_host", "monitor_image_rate_hz",
                           "monitor_image_size", "store_images", "log_max_mb", "addresses", "ports",
                           "calibration_timeout_s", "calibration_announce_period_ms",
-                          "debug_calibration_max_reprojection_px"})
+                          "debug_calibration_max_reprojection_px", "debug_pose_check_warn_only"})
 # Per-node keys (D-6); kill_switch_gpio only on the galvo node, and required there.
 _NODE_KEYS: dict[str, dict[str, _Key]] = {
     n: {"trace_pin": _Key(_PIN, None)} for n in NODES
@@ -266,9 +267,17 @@ def pose_check_limit_px(config: "Config") -> float:
 
 
 def debug_limit_warning(config: "Config") -> str | None:
-    """Start-up warning while the debug override is set, else None."""
-    if config.get("debug_calibration_max_reprojection_px") is None:
-        return None
+    """Start-up warning while a debug override is set, else None."""
+    parts = []
+    if config.get("debug_pose_check_warn_only"):
+        parts.append("DEBUG: a failed pose check is only reported (camera_moved, ignored), the camera "
+                     "stays calibrated; a moved camera gives wrong positions")
+    if config.get("debug_calibration_max_reprojection_px") is not None:
+        parts.append(_debug_calibration_text(config))
+    return "; ".join(parts) or None
+
+
+def _debug_calibration_text(config: "Config") -> str:
     return (f"DEBUG: calibration limit {calibration_limit_px(config):g} px "
             f"(F-VLT-12: {config.get('calibration_max_reprojection_px'):g} px), pose check limit "
             f"{pose_check_limit_px(config):g} px; positions are less accurate, not for acceptance runs")
