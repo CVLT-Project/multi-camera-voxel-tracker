@@ -24,6 +24,39 @@ class Frame(NamedTuple):
     analogue_gain: float
 
 
+def lock_exposure_gain(
+    ae_exposure_us: float,
+    ae_gain: float,
+    exposure_min_us: int,
+    exposure_max_us: int,
+    gain_min: float,
+    gain_max: float,
+) -> tuple[int, float]:
+    """Exposure and gain to lock from the settled auto-exposure values, keeping its image brightness.
+
+    Brightness follows exposure x gain. Clamping the exposure alone (to keep motion blur within the
+    profile's limit) would darken the image by the clamped-away factor, so the gain takes it over,
+    up to its own limits.
+    """
+    exp = int(max(exposure_min_us, min(exposure_max_us, ae_exposure_us)))
+    gain = float(ae_exposure_us) * float(ae_gain) / exp
+    return exp, max(gain_min, min(gain_max, gain))
+
+
+def sensor_min_frame_us(capture_cfg: dict[str, Any]) -> int:
+    """Shortest sensor frame period in us: capture.sensor_frame_rate_hz, default the profile's maximum rate.
+
+    The node works on the newest frame only, so a loop pass longer than one sensor period skips a frame;
+    a lower sensor rate inside the profile's 80-120 /s (ADR-VLT-020) gives each pass more time.
+    """
+    lo = float(capture_cfg.get("minimum_frame_rate_hz", 80))
+    hi = float(capture_cfg.get("maximum_frame_rate_hz", 120))
+    rate = float(capture_cfg.get("sensor_frame_rate_hz", hi))
+    if not lo <= rate <= hi:
+        raise CameraError(f"sensor_frame_rate_hz {rate} outside the profile's {lo:g}-{hi:g} /s")
+    return int(1_000_000 / rate)
+
+
 class FrameSource:
     """Capture newest complete 640x480 RGB8 frames with locked startup exposure and timestamp mapping."""
 
@@ -57,13 +90,14 @@ class FrameSource:
 
             fps = float(self._cap_cfg.get("minimum_frame_rate_hz", 80))
             max_frame_us = int(1_000_000 / max(fps, 80.0))
+            min_frame_us = sensor_min_frame_us(self._cap_cfg)
             # Note: in picamera2/libcamera, format="BGR888" delivers RGB byte order [R, G, B] in NumPy.
             config = picam2.create_video_configuration(
                 main={"size": (self.width, self.height), "format": "BGR888"},
                 buffer_count=2,
                 queue=False,
                 controls={
-                    "FrameDurationLimits": (8333, max_frame_us),
+                    "FrameDurationLimits": (min_frame_us, max_frame_us),
                     "AeEnable": True,
                     "AwbEnable": True,
                 },
@@ -89,10 +123,11 @@ class FrameSource:
                     req.release()
                 time.sleep(0.05)
 
-            exp = int(meta.get("ExposureTime", self._locked_exposure_us))
-            exp = max(exp_min, min(exp_max, exp))
-            gain = float(meta.get("AnalogueGain", self._locked_gain))
-            gain = max(gain_min, min(gain_max, gain))
+            exp, gain = lock_exposure_gain(
+                float(meta.get("ExposureTime", self._locked_exposure_us)),
+                float(meta.get("AnalogueGain", self._locked_gain)),
+                exp_min, exp_max, gain_min, gain_max,
+            )
             colour_gains = meta.get("ColourGains", (1.5, 1.5))
             if "ScalerCrop" in meta:
                 self.sensor_crop = tuple(int(v) for v in meta["ScalerCrop"])
