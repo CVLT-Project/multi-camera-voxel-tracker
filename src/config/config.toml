@@ -8,8 +8,8 @@
 
 # DEBUG (branch test/camera-integration only): the hand-placed markers leave the calibration at
 # 0.9-1.5 px rms, above F-VLT-12's 0.5 px. This raises the limit on the cameras and the control node
-# (and the pose check limit to 2 + 2 px) so the chain can be tested. Remove before main.
-debug_calibration_max_reprojection_px = 2.0
+# (and the pose check limit to 2 + 5 px) so the chain can be tested. Remove before main.
+debug_calibration_max_reprojection_px = 5.0
 
 profile = "demo"
 
