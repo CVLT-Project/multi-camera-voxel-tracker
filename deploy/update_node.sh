@@ -31,8 +31,13 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 
-if ! git -C "$REPO_DIR" bundle verify -q "$BUNDLE" >/dev/null 2>&1; then
-  echo "bundle $BUNDLE is damaged or does not fit $REPO_DIR" >&2
+if [[ ! -d "$REPO_DIR/.git" ]]; then
+  echo "$REPO_DIR is no git clone: set the node up first (README, Running on the hardware)" >&2
+  exit 1
+fi
+if ! verify_out="$(git -C "$REPO_DIR" bundle verify -q "$BUNDLE" 2>&1)"; then
+  echo "bundle check failed in $REPO_DIR:" >&2
+  echo "$verify_out" >&2
   exit 1
 fi
 OLD="$(git -C "$REPO_DIR" rev-parse HEAD)"
