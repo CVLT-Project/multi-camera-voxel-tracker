@@ -39,6 +39,44 @@ src/
 deploy/                              # (repo root) setup_pi.sh, vlt-camera@.service, ptp4l-slave.conf
 ```
 
+### Camera module guide
+
+| File | Contents |
+| --- | --- |
+| `__init__.py` | Camera package marker. |
+| `frame_source.py` | `FrameSource`, `Frame` and camera error type; Picamera2/libcamera capture, frame timing/exposure metadata and row-time information. |
+| `marker_map.py` | Parses marker-map JSON into `MarkerMap`/`MarkerDef` and the marker corner coordinates used in calibration. |
+| `calibrator.py` | ArUco marker detection helpers and `Calibrator`; estimates camera intrinsics/extrinsics, checks reprojection quality and emits camera calibration. |
+| `detector.py` | `Detector` and `Detection`; ball/laser spot extraction, marker-region handling and rolling-shutter timestamp/position correction. |
+| `pose_checker.py` | `PoseChecker` compares current marker pose to the accepted calibration; `PoseCheckWorker` runs periodic checking in a separate process. |
+| `sim_camera.py` | `SimFrameSource` plus image-fault settings; creates rendered/synthetic RGB frames and can replay reference frames without hardware. |
+| `camera_node.py` | `CameraNode` runtime and CLI; owns startup/calibration, frame loop, detection, observation transmission, pose supervision, monitoring and optional debug output. |
+| `STATUS_AND_TEAM_SYNC.md` | Camera team status, open questions and cross-team coordination notes; project status rather than runtime instructions. |
+| `README.md` | Camera setup, installation, simulator use, calibration and reference-data workflow, plus this module inventory. |
+
+### Camera call hierarchy
+
+```mermaid
+flowchart TD
+    Main[main] --> Setup[load_setup_or_log]
+    Main --> Node[CameraNode]
+    Node --> Start[start_and_calibrate]
+    Start --> Cal[Calibrator]
+    Node --> Run[CameraNode.run]
+    Run --> Pacing[RtLoop.run_paced]
+    Pacing --> Frame[FrameSource.next_frame]
+    Pacing --> Process[CameraNode.process_frame]
+    Process --> Detect[Detector.detect]
+    Process --> Obs[build and send Observation]
+    Process --> Announce[announce_calibration / retry calibration]
+    Process --> Pose[PoseChecker or PoseCheckWorker]
+    Process --> Monitor[MonitorLink status, health and image pushes]
+```
+
+`process_frame` is the ongoing frame-action boundary; `start_and_calibrate` establishes the camera
+model before the paced stream begins. The complete package inventory, including shared and simulation
+modules, is in [src/README.md](../README.md); test modules are listed in [tests/README.md](../tests/README.md).
+
 ---
 
 ## 2. Requirements & Installation
