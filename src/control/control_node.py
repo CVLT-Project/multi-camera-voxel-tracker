@@ -114,6 +114,7 @@ class ControlNode:
         self._aim_persist_ms = float(config.get("aiming_error_persist_ms"))
         self._aim_reported = False
         self._recording = bool(config.get("record_session"))
+        self._safety_shutdown = bool(config.get("laser_safety_shutdown"))       # debug option (2026-12-16)
         self._t_source: Ns | None = None
         self._epoch_seen = 0
         self._slot_seq = 0
@@ -124,6 +125,9 @@ class ControlNode:
         self.rejected: Counter[str] = Counter()
         self.counts: Counter[str] = Counter()
         self.last: SlotResult | None = None
+        if not self._safety_shutdown:
+            self._event("laser_safety_shutdown_off", "debug configuration",
+                        {"note": "no automatic laser switch-off; kill switch and dry_run still act"})
 
     # ---- inputs -------------------------------------------------------------------------
     def _drain(self, now: Ns) -> tuple[list[dict], list[dict]]:
@@ -212,7 +216,8 @@ class ControlNode:
         elif decision.purpose is Purpose.TRACK and ball_state:
             target = self.builder.track(k, t_slot, self._t_source, decision.laser_allowed, decision.epoch)
         if target is None:
-            target = self.builder.idle(t_slot, decision.epoch)
+            target = self.builder.idle(t_slot, decision.epoch,
+                                       laser=decision.laser_allowed and not self._safety_shutdown)
         if self.links.galvo.send("target", target):
             self.counts["target_out"] += 1
         if fix is not None:
@@ -394,6 +399,7 @@ class ControlNode:
             "mode": decision.mode.value, "degraded": decision.degraded, "configuration": self._configuration,
             "recording": self._recording, "armed": decision.mode is Mode.TRACKING, "arm_epoch": decision.epoch,
             "laser_request": target.laser_on, "not_armed_reason": decision.reason,
+            "laser_safety_shutdown": self._safety_shutdown,
             "latch": self.modes.latch, "camera_status": cams,
             "scan_attempts_failed": self.modes.scan_failures,
             "aiming_error_mm": None if self.last is None or self.last.effect is None

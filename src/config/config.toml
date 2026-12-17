@@ -8,6 +8,11 @@
 
 profile = "demo"
 
+# DEBUG (2026-12-16): no automatic laser switch-off in the control node and the galvo stand-in
+# (ball loss, SAFE, target timeout and expiry, epoch block). The kill switch, dry_run and every
+# data check still act. Default true; set it back to true before any run with people near the cube.
+laser_safety_shutdown = false
+
 cube_size_mm = { x = 400.0, y = 400.0, z = 400.0 }
 rest_position_mm = { x = 200.0, y = 200.0, z = 150.0 }
 ball_radius_mm = 20.0

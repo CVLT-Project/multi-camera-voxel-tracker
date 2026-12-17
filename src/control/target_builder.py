@@ -88,9 +88,10 @@ class TargetBuilder:
         return self._target(purpose, t_slot, t_place, t_place + int(dwell_ms * 1e6), command, _ZERO2, _ZERO2,
                             epoch, laser)
 
-    def idle(self, t_slot: Ns, epoch: int = 0) -> Target:
-        """Laser off, aim at the cube centre (mirror centre without a model); keeps the galvo timeout fed."""
+    def idle(self, t_slot: Ns, epoch: int = 0, laser: bool = False) -> Target:
+        """Laser off, aim at the cube centre (mirror centre without a model); keeps the galvo timeout fed.
+        `laser` true only with `laser_safety_shutdown = false` (debug: idle targets keep the laser)."""
         t_place = self.place_time(t_slot)
         c = _ZERO2 if self.model is None else self.model.command(self.centre)
         return self._target(Purpose.IDLE, t_slot, t_place, t_place + self._period_ns + GRANULARITY_NS,
-                            c, _ZERO2, _ZERO2, epoch, False)
+                            c, _ZERO2, _ZERO2, epoch, laser)
