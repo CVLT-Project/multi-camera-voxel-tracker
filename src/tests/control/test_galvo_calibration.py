@@ -93,6 +93,23 @@ def aim_error(model: GalvoModel, truth: GalvoModel, p) -> float:
 
 
 class SpiralTest(unittest.TestCase):
+    def test_search_points_taken_one_at_a_time(self) -> None:
+        """start_scan builds no point list (12 ms on the control Pi made a target expire, galvo_timeout):
+        the points come one at a time, the same as the first n spiral points inside the limits."""
+        cal = GalvoCalibration(control_config(), CubeGeometry(CUBE), None)
+        cal.start_scan(1)
+        got = [cal._cmd]                                                     # noqa: SLF001
+        while True:
+            cal._spiral_i += 1                                               # noqa: SLF001
+            c = cal._next_spiral_point() if cal._spiral_i < cal._spiral_n else None   # noqa: SLF001
+            if c is None:
+                break
+            got.append(c)
+        c0, step = cal._c0, cal._step                                        # noqa: SLF001
+        want = [c for c in ((c0[0] + i * step, c0[1] + j * step) for i, j in spiral(4 * cal._spiral_n))
+                if cal._inside_limits(c)][:cal._spiral_n]                    # noqa: SLF001
+        self.assertEqual(got, want)
+
     def test_square_spiral(self) -> None:
         s = spiral(25)
         self.assertEqual(s[:9], [(0, 0), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)])
