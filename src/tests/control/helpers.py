@@ -17,6 +17,9 @@ MS = 1_000_000
 
 
 def control_config(**overrides: Any):
+    """The installation file for the control node; `laser_safety_shutdown` true unless a test sets it
+    (config.toml may carry the debug value false)."""
+    overrides.setdefault("laser_safety_shutdown", True)
     return load_config("control", **overrides)
 
 

@@ -22,6 +22,11 @@ Dry runs (F-VLT-33: "a full run produces tracking data", the laser stays off): n
 measured, so the scan is skipped (START → READY without a calibration) and the arming check passes
 at once, logged as skipped; the laser is never allowed (D-51).
 
+Debug option `laser_safety_shutdown = false` (user, 2026-12-16): once the laser has been allowed it
+stays allowed in every mode, also after a safety fault, ball loss or in SAFE (idle targets keep it on).
+Modes, faults, events and the latch are unchanged. The kill switch and `dry_run` still switch it off,
+and so does the laser-off wait before a new scan attempt (otherwise the scan could never restart).
+
 `arm_epoch` + 1 on every entry into a laser mode (each scan attempt, check, tracking), so the galvo
 node, which blocks the epoch of a fault and the first epoch of a new control session, accepts the
 laser again only after a new arming (D-49). `request` tells the node what to start or abort.
@@ -86,6 +91,8 @@ class ModeMachine:
         self._latch_window_ns = int(config.get("safety_fault_latch_window_s") * 1e9)
         self._laser_disabled = config.get("dry_run") == "laser_disabled"
         self._dry = config.get("dry_run") != "none"
+        self._safety_shutdown = bool(config.get("laser_safety_shutdown"))
+        self._laser_hold = False                  # debug: the laser stays on once allowed
         self.mode = Mode.START
         self.epoch = 0
         self.latched = False
@@ -103,6 +110,17 @@ class ModeMachine:
         self._relaunch = False                    # next scan attempt waits for the laser to be off
         self._t_first: Ns | None = None
         self.events: list[dict[str, Any]] = []
+        # The conditions of the last step, exactly as step() evaluated them (diagnostics only, read by
+        # ControlNode.readiness(); nothing here acts on them).
+        self.checks: dict[str, Any] = {}
+
+    @property
+    def max_attempts(self) -> int:
+        return self._max_attempts
+
+    @property
+    def dry(self) -> bool:
+        return self._dry
 
     # -- events -------------------------------------------------------------------------------
     def _event(self, name: str, reason: str | None = None, **details: Any) -> None:
@@ -239,6 +257,14 @@ class ModeMachine:
             self._last_off_reason = f.galvo.laser_off_reason
         if f.galvo_new_session:
             self._galvo_session_seen = True
+        self.checks = {
+            "setup_valid": f.setup_valid, "present": present, "seeing": seeing,
+            "seeing_ms": None if self._seeing_since is None else (f.mono - self._seeing_since) / 1e6,
+            "holdoff_ms": self._holdoff_ns / 1e6,
+            "galvo_fresh": f.galvo is not None, "galvo_synced": galvo_ok, "kill": kill,
+            "galvo_knows_us": galvo_knows_us, "galvo_cal_valid": f.galvo_cal_valid,
+            "scan_failures": self.scan_failures, "relaunch": self._relaunch,
+        }
         return self._decision(f, seeing, kill)
 
     def _failed(self, what: str, reason: str | None) -> None:
@@ -292,6 +318,13 @@ class ModeMachine:
         else:
             laser, purpose = False, Purpose.IDLE
         laser = laser and not self._dry
+        if not self._safety_shutdown:                                 # debug: no automatic switch-off
+            if kill or self._dry:
+                self._laser_hold = False
+            elif laser:
+                self._laser_hold = True
+            elif self._laser_hold and not self._relaunch:
+                laser = True
         reason: str | None = None
         if m is Mode.START:
             reason = "kill_switch" if kill else "start"

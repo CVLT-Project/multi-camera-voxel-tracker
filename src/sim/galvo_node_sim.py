@@ -16,6 +16,11 @@ v8: `command(t)` is the mirror command on the output at time t — the OutputStr
 c + ċ·dt + ½c̈·dt² of the applied target, clamped to `galvo_limits` (F-VLT-9). The node holds
 no galvo model.
 
+Debug option `laser_safety_shutdown = false` (user, 2026-12-16): no automatic laser switch-off —
+no timeout, the applied target stays on the output after its expiry, no epoch block. The kill
+switch, a laser-off target and every acceptance check (setup, expiry on reception, transport age)
+stay.
+
 Monitoring (S7 part 2, D-61): besides the mirrored GalvoStatus it pushes the §11.1 `status` at
 most every 50 ms (≤ 20 Hz) and one `target_record` per received Target, sent when its fate is
 known: rejected at once; accepted when it is applied, or with `t_applied_ns` null when it expired
@@ -53,6 +58,7 @@ class GalvoNodeSim:
         self._timeout_ns = int(config.get("laser_timeout_ms") * 1e6)
         self._transport_ns = int(config.get("target_transport_max_age_ms") * 1e6)
         self._limits = config.get("galvo_limits")
+        self.safety_shutdown = bool(config.get("laser_safety_shutdown"))
         self._next: Ns = clock.now()
         self._seq = 0
         self._pending: Target | None = None           # newest accepted, maybe not yet due
@@ -70,6 +76,9 @@ class GalvoNodeSim:
         self.applied: list[Applied] = []
         self.rejected: Counter[str] = Counter()
         self.statuses_sent = 0
+        if monitor is not None and not self.safety_shutdown:
+            monitor.push("event", {"name": "laser_safety_shutdown_off", "t_mono_ns": str(clock.mono()),
+                                   "reason": "debug configuration", "details": {}})
 
     def command(self, t: Ns) -> tuple[float, float] | None:
         """Mirror command on the output at t (v8 OutputStream), None before the first target."""
@@ -130,9 +139,11 @@ class GalvoNodeSim:
         if self._pending is not None and self._pending.t_place_ns <= now + self._block_ns:
             if self._pending is not self._applied:
                 self.current, self._applied, changed = self._pending, self._pending, True
-        if self.current is not None and now >= self.current.t_valid_until_ns:
+        safety = self.safety_shutdown
+        if safety and self.current is not None and now >= self.current.t_valid_until_ns:
             self.current = None                                 # never applied after its expiry
-        timed_out = self._last_fresh_mono is not None and self.clock.mono() - self._last_fresh_mono > self._timeout_ns
+        timed_out = (safety and self._last_fresh_mono is not None
+                     and self.clock.mono() - self._last_fresh_mono > self._timeout_ns)
 
         reason: str | None
         if self.kill_switch_pressed:
@@ -145,7 +156,7 @@ class GalvoNodeSim:
             reason = "not_armed"                                # a laser-off target acts on reception
         elif self.current is None or not self.current.laser_on:
             reason = "not_armed"
-        elif self.blocked_epoch is not None and self.current.arm_epoch <= self.blocked_epoch:
+        elif safety and self.blocked_epoch is not None and self.current.arm_epoch <= self.blocked_epoch:
             reason = "not_armed"
         else:
             reason = None
@@ -192,3 +203,56 @@ class GalvoNodeSim:
             self.statuses_sent += 1
         if self.monitor is not None:
             self.monitor.push("GalvoStatus", self._codec.encode(status))
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the stand-in galvo node as its own process (real clock, UDP), e.g. to test ControlNodeSim or
+    the control node over the network: `python3 -m sim.galvo_node_sim`."""
+    import argparse
+    import time
+    from pathlib import Path
+
+    from common.clock_status import ClockStatus
+    from common.sequence import SequenceTracker
+    from common.setup_identity import SetupIdentity
+    from common.udp_link import StateLink
+
+    cfg_dir = Path(__file__).resolve().parents[1] / "config"
+    ap = argparse.ArgumentParser(description="Stand-in galvo node (no hardware): Targets in, GalvoStatus out")
+    ap.add_argument("--config", type=Path, default=cfg_dir / "config.toml")
+    ap.add_argument("--marker-map", type=Path, default=cfg_dir / "marker_map_400mm.json")
+    ap.add_argument("--profile", type=Path, default=cfg_dir / "camera_profile.json")
+    ap.add_argument("--seconds", type=float, default=0.0, help="stop after this many seconds (0 = until Ctrl+C)")
+    args = ap.parse_args(argv)
+    cfg = Config.load(args.config, "galvo")
+    setup = SetupIdentity(cfg, args.marker_map, args.profile)
+    addresses, ports = cfg.get("addresses"), cfg.get("ports")
+    clock = ClockStatus()
+    link = StateLink(("0.0.0.0", ports["target"]), {"galvo_status": (addresses["control"], ports["galvo_status"])},
+                     MessageCodec(), SequenceTracker())
+    galvo = GalvoNodeSim(cfg, link, clock, setup.revision)
+    print(f"GalvoNodeSim (stand-in): Targets on :{ports['target']}, GalvoStatus to "
+          f"{addresses['control']}:{ports['galvo_status']}. Ctrl+C to stop.")
+    if not galvo.safety_shutdown:
+        print("  laser_safety_shutdown = false: no timeout, no expiry switch-off, no epoch block (debug)")
+    end = time.monotonic() + args.seconds if args.seconds > 0 else None
+    last_print = time.monotonic()
+    try:
+        while end is None or time.monotonic() < end:
+            galvo.step(clock.now())
+            if time.monotonic() - last_print >= 1.0:
+                last_print = time.monotonic()
+                cmd = galvo.command(clock.now())
+                print(f"  applied {len(galvo.applied):5d}  laser {'ON ' if galvo.laser_on else 'off'}"
+                      f" ({galvo.laser_off_reason or '-'})  mirror {None if cmd is None else tuple(round(c, 3) for c in cmd)}"
+                      f"  rejected {dict(galvo.rejected)}")
+            time.sleep(max(0.0, (galvo.next_time() - clock.now()) / 1e9))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        link.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

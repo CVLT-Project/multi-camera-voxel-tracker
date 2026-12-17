@@ -40,6 +40,8 @@ from control.triangulator import Fix, Triangulator
 from control.validity_gate import GateResult, ValidityGate
 
 HEALTH_PERIOD_NS = 1_000_000_000
+STATUS_PERIOD_NS = 50_000_000              # the monitor link sends status at ≤ 20 Hz: build it no more often
+READINESS_EVENT_MIN_NS = 1_000_000_000     # a change of the blocking conditions is logged at most once a second
 GALVO_STATUS_MAX_AGE_NS = 100_000_000      # two status periods (F-VLT-25: ≤ 50 ms); older → status lost (D-50)
 _CONFIGURATION = {"none": "normal", "laser_disabled": "dry_run_laser", "galvo_disabled": "dry_run_galvo"}
 
@@ -117,6 +119,7 @@ class ControlNode:
         self._aim_persist_ms = float(config.get("aiming_error_persist_ms"))
         self._aim_reported = False
         self._recording = bool(config.get("record_session"))
+        self._safety_shutdown = bool(config.get("laser_safety_shutdown"))       # debug option (2026-12-16)
         self._t_source: Ns | None = None
         self._epoch_seen = 0
         self._slot_seq = 0
@@ -127,6 +130,20 @@ class ControlNode:
         self.rejected: Counter[str] = Counter()
         self.counts: Counter[str] = Counter()
         self.last: SlotResult | None = None
+        # diagnostics for the monitor (why the system does not start; nothing below acts on the loop)
+        self.link_rejected: dict[str, Counter[str]] = {
+            "observation": Counter(), "calibration": Counter(), "galvo_status": Counter()}
+        self._cal_rx_mono: dict[int, int] = {}             # camera → drain time of its last CameraCalibration
+        self._galvo_rx_count = 0
+        self._galvo_sessions = 0
+        self._last_status_mono: int | None = None
+        self._mode_seen: Mode | None = None
+        self._mode_since_mono = 0
+        self._blocking_reported: list[str] | None = None
+        self._blocking_event_mono: int | None = None
+        if not self._safety_shutdown:
+            self._event("laser_safety_shutdown_off", "debug configuration",
+                        {"note": "no automatic laser switch-off; kill switch and dry_run still act"})
 
     # ---- inputs -------------------------------------------------------------------------
     def _drain(self, now: Ns) -> tuple[list[dict], list[dict]]:
@@ -137,6 +154,8 @@ class ControlNode:
         self._drained = (obs_res, cal_res, gal_res)
         for res in (obs_res, cal_res, gal_res):
             self.rejected.update(res.rejected)
+        for name, res in zip(self.link_rejected, (obs_res, cal_res, gal_res)):
+            self.link_rejected[name].update(res.rejected)
         for reason, n in obs_res.rejected.items():
             discarded.append({"camera_id": None, "seq": None, "reason": reason, "count": n})
         for obs in obs_res.latest.values():
@@ -146,6 +165,7 @@ class ControlNode:
             received.append({"camera_id": obs.camera_id, "session_id": obs.session_id,
                              "seq": obs.frame_seq, "t_rx_ns": str(now)})
         for cal in cal_res.latest.values():
+            self._cal_rx_mono[cal.camera_id] = self.clock.mono()
             known = self.gate.calibrations.get(cal.camera_id)
             if known == cal:
                 continue
@@ -155,8 +175,10 @@ class ControlNode:
             else:
                 self.rejected["calibration_refused"] += 1
         self._galvo_new_session = "galvo" in gal_res.new_sessions
+        self._galvo_sessions += self._galvo_new_session
         status = gal_res.latest.get("galvo")
         if status is not None:
+            self._galvo_rx_count += 1
             self.galvo_status = status
             self.effect.laser_state(status)
             self.chain.applied(status)
@@ -215,7 +237,8 @@ class ControlNode:
         elif decision.purpose is Purpose.TRACK and ball_state:
             target = self.builder.track(k, t_slot, self._t_source, decision.laser_allowed, decision.epoch)
         if target is None:
-            target = self.builder.idle(t_slot, decision.epoch)
+            target = self.builder.idle(t_slot, decision.epoch,
+                                       laser=decision.laser_allowed and not self._safety_shutdown)
         if self.links.galvo.send("target", target):
             self.counts["target_out"] += 1
         if fix is not None:
@@ -260,6 +283,7 @@ class ControlNode:
 
     # ---- galvo calibration (F-VLT-13/31, v8) ---------------------------------------------
     def _load_galvo_calibration(self) -> None:
+        self._galvo_cal_problem: str | None = None
         if self._cal_path is None:
             return
         from common.setup_identity import SetupError
@@ -267,6 +291,7 @@ class ControlNode:
             self.galvo_model = self.setup.load_galvo_calibration(self._cal_path)
         except SetupError as exc:
             self.galvo_model = None
+            self._galvo_cal_problem = f"{exc.file}: {exc.reason}"
             self._event("diagnostic", "galvo_calibration_invalid", {"file": exc.file, "detail": exc.reason})
 
     def _use_model(self, model: GalvoModel | None) -> None:
@@ -374,17 +399,27 @@ class ControlNode:
             "target_seq": target.seq, "overrun": False,
         })
         self._slot_seq = (self._slot_seq + 1) & 0xFFFFFFFF
-        m.push("status", self.status(decision, gate, target))
         mono = self.clock.mono()
+        if decision.mode is not self._mode_seen:
+            self._mode_seen, self._mode_since_mono = decision.mode, mono
+        if self._last_status_mono is None or mono - self._last_status_mono >= STATUS_PERIOD_NS:
+            self._last_status_mono = mono
+            status = self.status(decision, gate, target)
+            self._report_blocking(status["readiness"], decision, mono)
+            m.push("status", status)
         if self.health is not None and (self._last_health_mono is None
                                         or mono - self._last_health_mono >= HEALTH_PERIOD_NS):
             self._last_health_mono = mono
             self.health.rejected = dict(self.rejected)
-            m.push("health", self.health.sample())
+            h = self.health.sample()
+            h["config"] = self.config_summary()
+            m.push("health", h)
 
     def status(self, decision: Decision, gate: GateResult, target: Target) -> dict[str, Any]:
         sync = self.clock.sync()
         g = self.galvo_status
+        mono = self.clock.mono()
+        latest = self.gate.latest()
         cams = {}
         for cid, st in gate.status.items():
             if cid in gate.usable:
@@ -393,10 +428,12 @@ class ControlNode:
                 reason = gate.excluded.get(cid)
                 cams[str(cid)] = {"state": "absent" if reason in (None, "no_data", "too_old") else "excluded",
                                   "status": st.value, "reason": reason}
+            cams[str(cid)].update(self._camera_detail(cid, latest.get(cid), mono))
         return {
             "mode": decision.mode.value, "degraded": decision.degraded, "configuration": self._configuration,
             "recording": self._recording, "armed": decision.mode is Mode.TRACKING, "arm_epoch": decision.epoch,
             "laser_request": target.laser_on, "not_armed_reason": decision.reason,
+            "laser_safety_shutdown": self._safety_shutdown,
             "latch": self.modes.latch, "camera_status": cams,
             "scan_attempts_failed": self.modes.scan_failures,
             "aiming_error_mm": None if self.last is None or self.last.effect is None
@@ -405,9 +442,185 @@ class ControlNode:
             "hit_rate_last_run": None if self.runs.last_result is None else round(self.runs.last_result.hit_rate, 4),
             "galvo": None if g is None else {
                 "laser_on": g.laser_on, "laser_off_reason": g.laser_off_reason,
-                "age_ms": round((self.clock.mono() - self._galvo_rx_mono) / 1e6, 1)},
+                "age_ms": round((mono - self._galvo_rx_mono) / 1e6, 1),
+                "synced": g.synced, "kill_switch_pressed": g.kill_switch_pressed,
+                "clock_offset_ns": str(g.clock_offset_ns), "session": g.session_id[:8],
+                "setup_match": g.setup_revision == self.setup_revision,
+                "applied_target_seq": g.applied_target_seq,
+                "applied_ours": bool(self.modes.checks.get("galvo_knows_us")),
+                "status_seq": g.seq, "received": self._galvo_rx_count, "sessions": self._galvo_sessions},
+            "galvo_calibration": {
+                "loaded": self.galvo_model is not None, "problem": self._galvo_cal_problem,
+                "file": None if self._cal_path is None else str(self._cal_path),
+                "scan_failures": self.modes.scan_failures, "max_attempts": self.modes.max_attempts,
+                "phase": self.calibration.phase.value, "points": len(self.calibration.points)},
+            "links": {
+                **{name: {"rejected": dict(c)} for name, c in self.link_rejected.items()},
+                "galvo_status_received": self._galvo_rx_count,
+                "targets_sent": self.counts["target_out"],
+                "target_send_drops": getattr(self.links.galvo, "send_drops", 0),
+                "calibrations_refused": self.rejected["calibration_refused"]},
+            "readiness": self.readiness(decision, cams, mono),
             "synced": sync.synced, "clock_offset_ns": str(sync.offset_ns),
         }
+
+    # ---- diagnostics: why the system does not start (F-VLT-40; nothing here acts on the loop) ----------
+    def _camera_detail(self, cid: int, obs: Observation | None, mono: int) -> dict[str, Any]:
+        """What the control node knows of one camera: its newest observation and its calibration."""
+        cal = self.gate.calibrations.get(cid)
+        cal_rx = self._cal_rx_mono.get(cid)
+        out: dict[str, Any] = {
+            "calibration": {
+                "known": cal is not None,
+                "id": None if cal is None else cal.calibration_id[:8],
+                "reprojection_px": None if cal is None else round(cal.reprojection_error_px, 3),
+                "rx_age_ms": None if cal_rx is None else round((mono - cal_rx) / 1e6, 0),
+                "refused": self.gate.refusals.get(cid)},
+        }
+        rx = self._rx.get(cid)
+        if obs is None or rx is None:
+            out["observation"] = None
+            return out
+        out["observation"] = {
+            "frame_seq": obs.frame_seq, "session": obs.session_id[:8],
+            "rx_age_ms": round((self.clock.now() - rx[1]) / 1e6, 1),
+            "exposure_age_ms": round((self.clock.now() - obs.t_exposure_ns) / 1e6, 1),
+            "synced": obs.synced, "calibration_valid": obs.calibration_valid,
+            "calibration_matches": cal is not None and cal.calibration_id == obs.calibration_id
+            and cal.session_id == obs.session_id,
+            "setup_match": obs.setup_revision == self.setup_revision,
+            "ball": obs.ball is not None, "spot": obs.spot is not None,
+        }
+        return out
+
+    _NEXT = {Mode.START: "READY", Mode.SAFE: "READY", Mode.READY: "ARMING_CHECK",
+             Mode.CALIBRATING_GALVO: "READY", Mode.ARMING_CHECK: "TRACKING", Mode.TRACKING: None}
+
+    def readiness(self, decision: Decision, cams: dict[str, dict], mono: int) -> dict[str, Any]:
+        """The conditions ModeMachine checked in this slot, one line each, with what blocks the next mode.
+
+        state: ok · blocked (needed for the next mode and not met) · warn (not met, not needed now) ·
+        running (a scan or check in progress) · na (does not apply)."""
+        c = self.modes.checks
+        m = decision.mode
+        items: list[dict[str, Any]] = []
+        if not c:
+            return {"mode": m.value, "next": None, "blocking": [], "items": [], "mode_for_s": 0.0}
+
+        def item(key: str, ok: bool, detail: str, needed: bool, state: str | None = None) -> None:
+            st = state or ("ok" if ok else "blocked" if needed else "warn")
+            items.append({"key": key, "state": st, "detail": detail})
+
+        item("setup_valid", c["setup_valid"], "setup files valid" if c["setup_valid"] else "setup invalid",
+             True)
+
+        bad = [f"cam{k}: {v['reason']}" for k, v in sorted(cams.items()) if v.get("state") != "usable"]
+        item("cameras_present", c["present"] >= 2,
+             f"{c['present']}/3 usable" + (" — " + ", ".join(bad) if bad else ""), True)
+
+        g = self.galvo_status
+        if g is None:
+            gdetail = "no GalvoStatus received since control start"
+        elif c["galvo_fresh"]:
+            gdetail = f"age {(mono - self._galvo_rx_mono) / 1e6:.0f} ms"
+        else:
+            gdetail = (f"last one {(mono - self._galvo_rx_mono) / 1e6:.0f} ms ago "
+                       f"(limit {GALVO_STATUS_MAX_AGE_NS / 1e6:.0f} ms)")
+        item("galvo_status", c["galvo_fresh"], gdetail, True)
+
+        if not c["galvo_fresh"]:
+            item("galvo_synced", False, "no fresh galvo status", True)
+        else:
+            item("galvo_synced", c["galvo_synced"],
+                 f"galvo offset {int(g.clock_offset_ns) / 1e6:.3f} ms" if c["galvo_synced"]
+                 else "galvo node reports its clock not synced", True)
+
+        kdetail = "released"
+        if c["kill"]:
+            kdetail = "pressed (galvo node)" if g is not None and g.kill_switch_pressed else "pressed"
+        item("kill_switch_released", not c["kill"], kdetail, True)
+
+        if m is Mode.START:
+            if g is None or not c["galvo_fresh"]:
+                adetail = "no fresh galvo status"
+            elif g.applied_target_seq is None:
+                adetail = f"galvo has applied no target yet ({self.counts['target_out']} sent)"
+            elif not c["galvo_knows_us"]:
+                adetail = (f"galvo's last applied target #{g.applied_target_seq} is older than this "
+                           f"control session ({self.counts['target_out']} sent)")
+            else:
+                adetail = f"galvo applied target #{g.applied_target_seq}"
+            item("galvo_applied_our_target", c["galvo_knows_us"], adetail, True)
+
+        cal_ok = c["galvo_cal_valid"] or self.modes.dry
+        if self.modes.dry and not c["galvo_cal_valid"]:
+            cdetail = "dry run: no calibration needed"
+        elif c["galvo_cal_valid"]:
+            cdetail = "galvo model loaded" if self._cal_path is None else f"loaded from {self._cal_path}"
+        elif self._galvo_cal_problem:
+            cdetail = f"file refused: {self._galvo_cal_problem} → galvo scan"
+        else:
+            cdetail = "no stored galvo calibration → galvo scan at start"
+        item("galvo_calibration", cal_ok, cdetail, False)
+
+        left = c["scan_failures"] < self.modes.max_attempts
+        item("scan_attempts_left", left,
+             f"{c['scan_failures']}/{self.modes.max_attempts} scans failed"
+             + ("" if left else " — restart the control node to scan again"),
+             m is Mode.SAFE or (m is Mode.START and not cal_ok))
+
+        latch = self.modes.latch
+        item("not_latched", not self.modes.latched,
+             "not latched" if not self.modes.latched
+             else f"latched by {latch['cause'] if latch else '?'} — press and release the kill switch",
+             m is Mode.SAFE)
+
+        seeing_ms = c["seeing_ms"]
+        bdetail = f"{c['seeing']}/3 cameras see the ball"
+        if seeing_ms is not None and m is Mode.READY:
+            bdetail += f", for {seeing_ms:.0f}/{c['holdoff_ms']:.0f} ms"
+        item("ball_seen", c["seeing"] >= 2 and (m is not Mode.READY or (seeing_ms or 0) >= c["holdoff_ms"]),
+             bdetail, m in (Mode.READY, Mode.TRACKING),
+             state=None if m in (Mode.READY, Mode.TRACKING) or c["seeing"] >= 2 else "na")
+
+        if m is Mode.CALIBRATING_GALVO:
+            item("galvo_scan", False,
+                 ("waiting for the laser to go off before the next attempt" if c["relaunch"] else
+                  f"attempt {c['scan_failures'] + 1}/{self.modes.max_attempts}, phase "
+                  f"{self.calibration.phase.value}, {len(self.calibration.points)} spot measurements"),
+                 True, state="running")
+        elif m is Mode.ARMING_CHECK:
+            item("arming_check", False, "3-point arming check running", True, state="running")
+        blocking = [i["key"] for i in items if i["state"] == "blocked"]
+        nxt = self._NEXT[m]
+        if m is Mode.START and not cal_ok:
+            nxt = "CALIBRATING_GALVO"
+        return {"mode": m.value, "next": nxt, "blocking": blocking, "items": items,
+                "mode_for_s": round((mono - self._mode_since_mono) / 1e9, 1),
+                "safe_reason": self.modes.safe_reason if m is Mode.SAFE else None}
+
+    def _report_blocking(self, readiness: dict[str, Any], decision: Decision, mono: int) -> None:
+        """Log a change of what blocks the next mode (local log and monitor), at most once a second."""
+        blocking = readiness["blocking"]
+        if blocking == self._blocking_reported:
+            return
+        if self._blocking_event_mono is not None and mono - self._blocking_event_mono < READINESS_EVENT_MIN_NS:
+            return
+        self._blocking_reported, self._blocking_event_mono = list(blocking), mono
+        details = {"mode": decision.mode.value, "next": readiness["next"],
+                   "detail": {i["key"]: i["detail"] for i in readiness["items"] if i["state"] == "blocked"}}
+        self._event("readiness", ", ".join(blocking) if blocking else "none", details)
+
+    def config_summary(self) -> dict[str, Any]:
+        """The effective settings that decide whom the node talks to and how it runs (health, 1 Hz)."""
+        cfg = self.config
+        return {"addresses": cfg.get("addresses"), "ports": cfg.get("ports"), "monitor_host": cfg.get("monitor_host"),
+                "dry_run": cfg.get("dry_run"), "aiming_measurement": bool(cfg.get("aiming_measurement")),
+                "laser_safety_shutdown": self._safety_shutdown,
+                "record_session": bool(cfg.get("record_session")), "fusion_period_ms": cfg.get("fusion_period_ms"),
+                "galvo_calibration_file": None if self._cal_path is None else str(self._cal_path),
+                "galvo_scan_max_attempts": self.modes.max_attempts,
+                "session_id": self.session_id, "setup_revision": self.setup_revision}
 
     def run(self) -> None:
         from common.rt_loop import RtLoop

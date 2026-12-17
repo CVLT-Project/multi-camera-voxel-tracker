@@ -76,6 +76,26 @@ class ValidityGateTest(unittest.TestCase):
                 debug_gate = ValidityGate(control_config(debug_calibration_max_reprojection_px=5.0),
                                           self.setup.revision)
                 self.assertTrue(debug_gate.accept_calibration(decoded))
+    def test_refusal_reasons_for_the_monitor(self) -> None:
+        """Diagnostics: the last refusal per camera, with its reason; an accepted calibration clears it."""
+        cam = self.cams[0]
+        from common.setup_identity import SetupIdentity
+        other_setup = dataclasses.replace(cam.cal, setup_revision="1" * 64)
+        tampered = dataclasses.replace(cam.cal, t_mm=(0.0, 0.0, 1000.0))
+        high = dataclasses.replace(cam.cal, reprojection_error_px=0.9)
+        high = dataclasses.replace(high, calibration_id=SetupIdentity.calibration_id(high))
+        self.assertEqual(self.gate.refusal_reason(other_setup), "setup_mismatch")
+        self.assertEqual(self.gate.refusal_reason(tampered), "calibration_id_mismatch")
+        self.assertTrue(self.gate.refusal_reason(high).startswith("reprojection 0.90 px"))
+        self.assertIsNone(self.gate.refusal_reason(cam.cal))
+        self.gate.accept_calibration(other_setup)
+        self.gate.accept_calibration(other_setup)
+        self.assertEqual(self.gate.refusals[0], {"reason": "setup_mismatch", "count": 2})
+        self.gate.offer(cam.obs(T0, self.ball))
+        self.assertEqual(self.gate.refusal_reason(dataclasses.replace(cam.cal, session_id="f" * 32)),
+                         "session_mismatch")
+        self.assertTrue(self.gate.accept_calibration(cam.cal))
+        self.assertNotIn(0, self.gate.refusals)
 
     def test_unknown_calibration_discarded(self) -> None:
         cam = self.cams[1]

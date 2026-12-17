@@ -15,6 +15,9 @@ statistics are recomputed from the mirror stream and the slot records with the c
 ChainStats; each run's and, at close, the session's go into the session file (F-VLT-39, D-66, D-67).
 The cross-node checks run on everything that arrives complete; incidents are also counted per check
 (D-68 … D-70).
+
+Start-up diagnosis: the control node's readiness checklist next to what the laptop hears from every
+node, turned into hints (monitor.diagnosis) for the dashboard's Diagnostics tab.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from common.config import Config, pose_check_limit_px
 from common.messages import NODES, CameraCalibration, GalvoStatus, MessageCodec, MonitorMessage, Observation, \
     Rejected, Target
 from monitor.chain import LaptopChain
+from monitor.diagnosis import diagnose
 from monitor.overlay import FusedOverlay
 from monitor.plausibility import MIN_FRAME_RATE, WCET_MS, Incident, PlausibilityChecker
 
@@ -44,6 +48,11 @@ _EVENT_PERIOD_S = 0.25                   # D-22
 _INCIDENTS_MAX = 200
 _RUNS_MAX = 20                           # D-60
 _EVENTS_MAX = 50
+_TIMELINE_MAX = 100                      # control node's mode, blocker and fault events (Diagnostics tab)
+TIMELINE_EVENTS = frozenset({"readiness", "mode_change", "safe", "safety_fault", "latched", "latch_cleared",
+                             "scan_start", "scan_failed", "scan_ok", "check_start", "check_failed", "armed",
+                             "disarmed", "diagnostic", "alarm", "effect_watchdog_expired",
+                             "galvo_calibration_stored", "kill_switch"})
 GALVO_STATUS_MAX_AGE_MS = 100.0          # F-VLT-25, D-50: two galvo status periods, then "status lost"
 _DASHBOARD = Path(__file__).resolve().parent / "dashboard" / "index.html"
 _PROFILE = Path(__file__).resolve().parent.parent / "config" / "camera_profile.json"
@@ -91,6 +100,7 @@ class MonitorServer:
         self._incidents: deque[dict[str, Any]] = deque(maxlen=_INCIDENTS_MAX)
         self._runs: deque[dict[str, Any]] = deque(maxlen=_RUNS_MAX)
         self._events: deque[dict[str, Any]] = deque(maxlen=_EVENTS_MAX)
+        self._timeline: deque[dict[str, Any]] = deque(maxlen=_TIMELINE_MAX)
         self._chain = LaptopChain()
         self._incident_counts: Counter[str] = Counter()
         self._rejected: Counter[str] = Counter()
@@ -148,8 +158,11 @@ class MonitorServer:
                     self._runs.appendleft({**msg.payload, "node": node, "session_id": msg.session_id})
                 elif msg.kind == "event":
                     p = msg.payload
-                    self._events.appendleft({"node": node, "t_ns": str(msg.t_ns), "name": p.get("name"),
-                                             "reason": p.get("reason"), "details": p.get("details")})
+                    ev = {"node": node, "t_ns": str(msg.t_ns), "name": p.get("name"),
+                          "reason": p.get("reason"), "details": p.get("details")}
+                    self._events.appendleft(ev)
+                    if node == "control" and ev["name"] in TIMELINE_EVENTS:
+                        self._timeline.appendleft(ev)
                 if msg.kind == "health" and state["first_clock"] is None:
                     clock = msg.payload.get("clock", {})
                     state["first_clock"] = (clock.get("steps"), clock.get("stopped"))
@@ -273,6 +286,8 @@ class MonitorServer:
                 "runs": list(self._runs),
                 "chain": self._chain.view(t_now),
                 "events": list(self._events),
+                "diagnosis": diagnose(nodes),
+                "control_timeline": list(self._timeline),
                 "rejected": dict(self._rejected),
                 "limits": {"frame_rate_fps": MIN_FRAME_RATE, "clock_offset_ms": self._offset_limit_ms,
                            "pi_ms": 2 * self._offset_limit_ms, "reprojection_px": self._pose_limit_px,
