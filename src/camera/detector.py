@@ -52,10 +52,10 @@ class Detector:
     _COARSE_DIV = 3
 
     def __init__(self, profile: dict[str, Any], ball_colour: str = "white") -> None:
-        # Test branch (debug_ball_colour): "blue" finds the painted ball by its blue excess
-        # B - max(R, G) instead of luma. In the rig's room light a blue ball is as bright as the
-        # board (luma ~36), but stands out by colour (~33 vs <= 7); marker frames and warm-lit
-        # wood are neutral or orange, so the marker-region reference (ADR-VLT-028) is not needed.
+        # Test branch (debug_ball_colour): "blue" finds the painted ball by colour instead of luma:
+        # blueness 1 - 2R/(G + B) (see _ball_image). In the rig's room light the ball is as bright as
+        # the board, but it is the only thing with almost no red; marker frames and warm-lit wood are
+        # no candidates, so the marker-region reference (ADR-VLT-028) is not needed.
         if ball_colour not in ("white", "blue"):
             raise ValueError(f"ball_colour {ball_colour!r}")
         self.ball_colour = ball_colour
@@ -83,9 +83,9 @@ class Detector:
         self.min_circle_fill = float(img_cfg.get("ball_min_circle_fill", 0.75))
         self._open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         self.max_ball_candidates = int(img_cfg.get("ball_max_candidates", 3))
-        self.ball_colour_gain = float(img_cfg.get("ball_colour_gain", 2.0))   # blue excess x gain
+        self.ball_colour_floor = float(img_cfg.get("ball_colour_floor", 15.0))   # min (G+B)/2 for colour
         # colour noise at gain 8 is much stronger than luma noise: smooth more for the blue ball
-        self._fine_blur = 7 if self._blue else 3
+        self._fine_blur = 5 if self._blue else 3
         if self._blue:
             # Nothing else in the scene is blue, so the strict shape test against square white marker
             # frames is not needed; a larger opening cuts noise lobes off the ball's outline.
@@ -93,9 +93,9 @@ class Detector:
             self.min_circle_fill = float(img_cfg.get("ball_min_disc_share_colour", 0.8))
             self._open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
             self.min_circularity = float(img_cfg.get("ball_min_circularity_colour", 0.5))
-        # a candidate's median level must exceed the background by this (blue: noise patches ~30-40,
-        # the ball 60-80 at gain 8); 0 for the white ball keeps its behaviour
-        self._min_level = float(img_cfg.get("ball_min_level_colour", 30)) if self._blue else 0.0
+        # a candidate's median level must exceed the background by this (blue ratio image: the ball
+        # ~250, bluish board and frames mostly < 100); 0 for the white ball keeps its behaviour
+        self._min_level = float(img_cfg.get("ball_min_level_colour", 100)) if self._blue else 0.0
         self._open_kernel_c = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
 
         self._min_ball_area = float(np.pi * (self.min_ball_radius_px ** 2) * 0.65)
@@ -145,12 +145,23 @@ class Detector:
         return cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
 
     def _ball_image(self, rgb: np.ndarray, dst: np.ndarray | None = None) -> np.ndarray:
-        """The image the ball stands out in: luma for the white ball, blue excess x gain for blue."""
+        """The image the ball stands out in: luma for the white ball, blueness for the blue one."""
         if not self._blue:
             return cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY, dst=dst)
-        r, g, b = cv2.split(rgb)
-        excess = cv2.subtract(b, cv2.max(r, g))
-        return cv2.convertScaleAbs(excess, dst=dst, alpha=self.ball_colour_gain)
+        # Blueness as a ratio, 1 - 2R/(G + B): the blue paint reflects almost no red (~0.99), while the
+        # board, white frames and wood keep red near green and blue (<= ~0.7, also when brighter,
+        # cooler light turns them bluish; a difference like B - max(R, G) grows with brightness and
+        # stopped separating them). Mapped 0.5..1 -> 0..255; pixels darker than 15 count as 0.
+        f = cv2.blur(rgb, (3, 3)).astype(np.float32)
+        r, g, b = cv2.split(f)
+        gb = g + b
+        ratio = 1.0 - 2.0 * r / np.maximum(gb, 1.0)
+        ratio[gb < 2.0 * self.ball_colour_floor] = 0.0
+        out = np.clip((ratio - 0.5) * 510.0, 0, 255).astype(np.uint8)
+        if dst is not None:
+            dst[...] = out
+            return dst
+        return out
 
     def set_marker_regions(self, polygons: list[np.ndarray], reference: np.ndarray) -> None:
         """Install marker regions and the RGB reference frame of the static scene (ADR-VLT-028).
@@ -603,8 +614,6 @@ class Detector:
         h, w = img.shape[:2]
         ch, cw = self._gray_c.shape
         self._ball_image(self._img_c, dst=self._gray_c)
-        if self._blue:
-            cv2.blur(self._gray_c, (3, 3), dst=self._gray_c)
         # Background = median luma of a sparse sample (the ball covers a few % of the image). No blur:
         # single noisy pixels are dropped below, a candidate needs at least 2x2 coarse pixels.
         sample = self._gray_c[::4, ::4].ravel()
