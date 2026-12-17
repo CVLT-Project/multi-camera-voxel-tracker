@@ -598,7 +598,7 @@ function renderDiag() {
   $("#diagcfg").innerHTML = !cfg.addresses ? '<span class="dim">arrives with the control node\'s health (1 Hz)</span>' : kv([
     ...Object.entries(a).map(([k, x]) => [k, esc(x)]), ...Object.entries(p).map(([k, x]) => ["port " + k, x]),
     ["monitor host", esc(Array.isArray(cfg.monitor_host) ? cfg.monitor_host.join(":") : cfg.monitor_host)],
-    ["dry run", esc(cfg.dry_run)], ["aiming measurement", cfg.aiming_measurement ? "yes" : "no"],
+    ["dry run", esc(cfg.dry_run)], ["laser safety shutdown", cfg.laser_safety_shutdown === false ? '<span class="bad">off (debug)</span>' : "on"], ["aiming measurement", cfg.aiming_measurement ? "yes" : "no"],
     ["record session", cfg.record_session ? "yes" : "no"], ["fusion period", cfg.fusion_period_ms + " ms"],
     ["galvo calibration file", esc(cfg.galvo_calibration_file ?? "—")], ["setup revision", shortId(cfg.setup_revision)],
     ["session", shortId(cfg.session_id)],

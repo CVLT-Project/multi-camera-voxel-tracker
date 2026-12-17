@@ -1,11 +1,17 @@
 # Installation configuration for the compact 400 mm setup (ADR-VLT-026), format of the control
 # team's common/config.py (20-concept.v4.md §10, D-5/D-6/D-15/D-16). One file for every node.
-# Defaults of §10 / §11.2 are not repeated here. Addresses are loopback for the hardware-free runs;
-# set the static node addresses of the isolated switch (NF-VLT-28) for the real installation.
+# Defaults of §10 / §11.2 are not repeated here. Addresses are loopback for the hardware-free runs.
+# The static addresses of the isolated switch (NF-VLT-28) are in deploy/network.toml; on a Pi,
+# deploy/setup_pi.sh writes this file with them to /etc/vlt/config.toml (tools.node_config).
 # Camera keys (v4, OQ-19) keep their defaults: calibration_timeout_s = 10,
 # calibration_max_reprojection_px = 0.5, calibration_announce_period_ms = 500.
 
 profile = "demo"
+
+# DEBUG (2026-12-16): no automatic laser switch-off in the control node and the galvo stand-in
+# (ball loss, SAFE, target timeout and expiry, epoch block). The kill switch, dry_run and every
+# data check still act. Default true; set it back to true before any run with people near the cube.
+laser_safety_shutdown = false
 
 cube_size_mm = { x = 400.0, y = 400.0, z = 400.0 }
 rest_position_mm = { x = 200.0, y = 200.0, z = 150.0 }
@@ -19,7 +25,7 @@ galvo_mirror_spacing_mm = 10.0           # [estimated] until the laser team's va
 pose_check_period_s = 1.0
 pose_check_max_error_px = 2.0
 
-monitor_host = "127.0.0.1:5040"          # proposal (port-map.md §2)
+monitor_host = "127.0.0.1:5040"          # port 5040 (D-23); laptop address in deploy/network.toml
 monitor_image_rate_hz = 5.0
 monitor_image_size = { w = 320, h = 240 }
 store_images = false

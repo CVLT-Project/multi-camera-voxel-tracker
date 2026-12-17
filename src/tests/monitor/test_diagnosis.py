@@ -126,6 +126,11 @@ class DiagnoseTest(unittest.TestCase):
         self.assertIn("2/2 scans failed — restart", texts(hints))
         self.assertIn("SAFE because of ball_lost", texts(hints, "info"))
 
+    def test_laser_safety_shutdown_off_is_flagged(self) -> None:
+        hints = diagnose(nodes(control=node(status=control_status(laser_safety_shutdown=False))))
+        self.assertTrue(any("laser_safety_shutdown = false" in x for x in texts(hints, "warn")))
+        self.assertFalse(any("laser_safety_shutdown" in h["text"] for h in diagnose(nodes())))
+
     def test_bad_first(self) -> None:
         hints = diagnose(nodes(camera0=node(status=camera_status(calibrated=False), highlights={
             "software_version": {"value": "aaaa", "limit": "bbbb"}}), control=node(seen=False)))

@@ -2,9 +2,9 @@
 stage: control
 owner: build
 status: in_progress
-revision: 83
+revision: 85
 created: 2026-11-02T15:27
-updated: 2026-12-15T20:30
+updated: 2026-12-15T21:00
 input: problem statement (chat)
 title: Voxel Camera with Laser Tracking
 code_root: ../../src
@@ -152,12 +152,18 @@ register: —
 | 2026-12-09 22:45 | VLT | concept | accepted | the sponsor accepted v9 (chat): `VLT/20-concept.v9.md` rev 2, status done, current concept version 0.9 — monitor part 2 written in; S7 part 2 code on PR #35 now matches the concept. Still open from the control node: D-42 keys (F-VLT-7 thresholds), D-50 scan-failure counter text vs F-VLT-13. |
 | 2026-12-10 12:00 | VLT | concept | accepted | the sponsor accepted v10 (chat): `VLT/20-concept.v10.md` rev 1, status done, current concept version 0.10 — the chain statistics' `end_to_end` covers the whole T1 chain: new stages `frame_wait` (measured interval to the previous frame of the same camera, 13 ms) and `mirror_settle` (1 ms from the budget), compared with the unchanged 45 ms; v9 compared exposure → applied with 45 ms and hid up to 14 ms. New per-update check `frame_wait` > 13 ms. Code follows on branch `vlt/chain-frame-wait` (from main). |
 | 2026-12-10 12:30 | VLT | synthesis | slice done | v10: chain statistics over the whole T1 chain — `frame_wait` from the measured frame interval, `mirror_settle` 1 ms, end to end against 45 ms; `frame_wait` > 13 ms check (D-72). 261 tests green. Synthesis rev 22 |
+| 2026-12-15 15:00 | VLT | synthesis | user decision | target OS of every Pi node is Raspberry Pi OS Lite 64-bit Trixie (Debian 13, Python 3.13), the same release on all nodes; D-12 changed from Bookworm. Deployment on branch `fix/deployment`: static address plan `deploy/network.toml` (NF-VLT-28), node configuration `/etc/vlt/config.toml`, setup online once per node, README updated. Synthesis rev 25, deployment.md rev 7 |
+| 2026-12-15 15:30 | VLT | Director | user decision | SSH on the Pi nodes with password login during setup and development; every node switches to key-only with `deploy/ssh_key_only.sh` before the acceptance runs (NF-VLT-10, ADR-VLT-014 unchanged). Open item added. deployment.md rev 8 |
+| 2026-12-15 16:00 | VLT | Director | user decision | Wi-Fi is never used on a node: setup runs by Ethernet on a network with internet (e.g. a home router); `setup_pi.sh` switches Wi-Fi and Bluetooth off for good (firmware overlays, NetworkManager radio off, Wi-Fi profiles deleted; NF-VLT-28). deployment.md rev 9 |
+| 2026-12-15 17:00 | VLT | synthesis | slice done | deployment on branch `fix/deployment`: static address plan, node configuration `/etc/vlt/config.toml`, online setup once per node, no automatic updates, Wi-Fi/Bluetooth off, key-only SSH script; `tools/node_config.py` with 6 tests. Hardware run on camera0 pending. Synthesis rev 26 |
 | 2026-12-15 19:00 | VLT | concept | redo (draft) | concept v11 (version 0.11, rev 1, `status: in_progress`) drafted from v10@1 on the user's request: test configuration *aiming measurement* (key `aiming_measurement`, `profile = test` only) so the aiming error can be measured with the laser on — T6 (F-VLT-26) and the 5 mm arming-check tolerance (F-VLT-31) logged instead of acted on; T3, F-VLT-42, ball loss, latch, kill switch, galvo scan and the galvo node unchanged; NF-VLT-2: only under the laser-safety procedure. ADR-VLT-029 (proposed), CONTEXT rev 23. Also records code drift: EffectSupervisor ignores the v8 keys `aiming_error_max_mm`, `aiming_error_persist_ms`, `effect_watchdog_ms`. Waiting for the sponsor's acceptance; v10@1 stays current; nothing committed |
 | 2026-12-15 19:30 | VLT | concept | accepted | the sponsor accepted v11 (chat): `VLT/20-concept.v11.md` rev 2, status done, current concept version 0.11 — test configuration *aiming measurement* (ADR-VLT-029 accepted, CONTEXT rev 24). Code follows on branch `vlt/aiming-measurement` (from origin/main): Config key, EffectSupervisor (v8 keys + T6 logged), GalvoCalibration (check offsets), ControlNode, PlausibilityChecker. Concept committed before the code (RULES §6) |
 | 2026-12-15 20:30 | VLT | synthesis | slice done | v11 aiming measurement: Config key, EffectSupervisor on the v8 keys with T6 logged instead of alarmed, GalvoCalibration check offsets, ControlNode events, PlausibilityChecker (D-73). 273 tests green. Synthesis rev 25 |
+| 2026-12-15 21:00 | VLT | synthesis | merge | `origin/main` (concept v11, aiming measurement, PR #41) merged into `fix/deployment`; conflicts only in the logs (`00-build.md`, `30-synthesis.md`), both sides kept in time order. Synthesis rev 27 |
 
 ## Open items for the Director
 
+- **Before the acceptance runs:** switch every Pi node to key-only SSH (`deploy/ssh_key_only.sh`, `deployment.md` *SSH key-only switch*). Password login is allowed only during setup and development (user decision 2026-12-15); NF-VLT-10's acceptance check refuses it.
 - Concept done 2026-11-19 (rev 35). Next: synthesis, starting with S1 (walking skeleton, hardware-free), S7 right after.
 - ~~Concept revision needed before the S1 merge~~ — done: `VLT/20-concept.v3.md` accepted 2026-12-05. The v3 port and message items were approved by all three teams on 2026-12-05.
 - Concept v4 accepted 2026-12-05 (version 0.4); synthesis synced to v4 (rev 4, OQ-19 keys in `Config`). Concept v5 accepted 2026-12-05 (current, version 0.5: ADR-VLT-028 Detector in front of markers); code synced in synthesis rev 5 (S2c). Still open: A-9 (camera second mark, options a/b/c, before the NF-VLT-5 measurement) and OQ-18 (moved-camera calibration revocation, before S2; for v5).

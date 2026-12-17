@@ -159,6 +159,11 @@ def diagnose(nodes: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
     if readiness.get("mode") == "SAFE" and readiness.get("safe_reason"):
         _hint(out, "info", "control", f"SAFE because of {readiness['safe_reason']}")
 
+    if status.get("laser_safety_shutdown") is False:
+        _hint(out, "warn", "control", "Debug option laser_safety_shutdown = false: the laser is not switched off "
+                                      "automatically after faults, ball loss or in SAFE — only the kill switch and "
+                                      "dry_run switch it off", "safety")
+
     # -- deployment ---------------------------------------------------------------------------
     for n, v in nodes.items():
         for field, what in (("software_version", "software version"), ("setup_revision", "setup revision")):
