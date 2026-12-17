@@ -111,6 +111,11 @@ class GalvoCalibration:
         self._spacing = config.get("galvo_mirror_spacing_mm")
         self._search_ns = int(config.get("galvo_search_max_s") * 1e9)
         self._step = config.get("galvo_search_step")
+        # Search spiral: at most this many points per scan. The cells are built once here: building and
+        # filtering them in start_scan took 12 ms (44 ms the first time) on the control Pi and delayed
+        # that slot's target past its expiry, which the galvo reports as a timeout (SAFE).
+        self._spiral_n = int(self._search_ns // SEARCH_DWELL_NS) + 1
+        self._spiral_cells = spiral(4 * self._spiral_n)
         self._settle_ns = int(config.get("galvo_settle_ms") * MS)
         self._lead_ns = int(config.get("placement_lead_ms") * MS)
         self._max_rms = config.get("galvo_fit_max_residual_mm")
@@ -138,6 +143,17 @@ class GalvoCalibration:
         x0, x1, y0, y1 = self._limits
         return min(max(c[0], x0), x1), min(max(c[1], y0), y1)
 
+    def _next_spiral_point(self) -> tuple[float, float] | None:
+        """The next spiral point around _c0 that lies inside the galvo limits (None when exhausted)."""
+        cells = self._spiral_cells
+        while self._spiral_cell + 1 < len(cells):
+            self._spiral_cell += 1
+            i, j = cells[self._spiral_cell]
+            c = (self._c0[0] + i * self._step, self._c0[1] + j * self._step)
+            if self._inside_limits(c):
+                return c
+        return None
+
     def _inside_limits(self, c: tuple[float, float]) -> bool:
         x0, x1, y0, y1 = self._limits
         return x0 <= c[0] <= x1 and y0 <= c[1] <= y1
@@ -164,11 +180,10 @@ class GalvoCalibration:
         self._t_start = t
         centre = (self.size[0] / 2, self.size[1] / 2, self.size[2] / 2)
         self._c0 = self.current.command(centre) if self.current is not None else (0.0, 0.0)
-        n = int(self._search_ns // SEARCH_DWELL_NS) + 1
-        self._spiral = [c for c in ((self._c0[0] + i * self._step, self._c0[1] + j * self._step)
-                                    for i, j in spiral(4 * n)) if self._inside_limits(c)][:n]
-        self._spiral_i = 0
-        self._set(t, self._spiral[0])
+        # the first _spiral_n spiral points inside the limits, taken one at a time (_next_spiral_point)
+        self._spiral_cell, self._spiral_i = -1, 0
+        first = self._next_spiral_point()
+        self._set(t, first if first is not None else self._c0)
 
     def start_check(self, t: Ns, ball: Vec3 | None) -> None:
         self._reset()
@@ -296,9 +311,10 @@ class GalvoCalibration:
             return self._fail("search_timeout")
         if t - self._t_cmd >= SEARCH_DWELL_NS:
             self._spiral_i += 1
-            if self._spiral_i >= len(self._spiral):
+            c = self._next_spiral_point() if self._spiral_i < self._spiral_n else None
+            if c is None:
                 return self._fail("search_timeout")
-            self._set(t, self._spiral[self._spiral_i])
+            self._set(t, c)
         return self._cmd, None
 
     def _response_cmd(self, axis: int, sign: float) -> tuple[float, float]:
