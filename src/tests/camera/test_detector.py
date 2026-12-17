@@ -292,6 +292,62 @@ class DetectorTests(unittest.TestCase):
         self.assertLessEqual(calls[0], 3 * 20)
         self.assertGreaterEqual(found, 19)
 
+    def _blue_scene(self, rng, ball: tuple[float, float, float] | None):
+        """Rig, 2026-12-17: blue-painted ball (centre RGB ~1/45/83) on the bluish-grey board (~21/23/29),
+        as bright as the board, with white marker frames, warm-lit wood and colour noise at gain 8."""
+        import numpy as np
+
+        yy, xx = np.mgrid[0:480, 0:640].astype(np.float32)
+        img = np.empty((480, 640, 3), np.float32)
+        img[...] = (21.0, 23.0, 29.0)
+        img[60:140, 220:300] = (60.0, 62.0, 64.0)                      # white marker frame
+        img[75:125, 235:285] = (8.0, 8.0, 9.0)                         # its black code
+        img[200:330, 40:120] = (90.0, 50.0, 20.0)                      # warm-lit wood
+        if ball is not None:
+            u, v, r = ball
+            d2 = ((xx - u) ** 2 + (yy - v) ** 2) / (r * r)
+            inside = d2 < 1.0
+            shade = 0.45 + 0.55 * np.sqrt(1.0 - d2[inside])
+            img[inside] = np.stack([2.0 * shade, 45.0 * shade, 83.0 * shade], axis=1)
+        img += rng.normal(0.0, 6.0, img.shape)
+        return np.clip(img, 0, 255).astype(np.uint8)
+
+    def test_blue_ball_found_by_colour(self) -> None:
+        """Test branch (debug_ball_colour = "blue"): found by blue excess, not by brightness."""
+        import numpy as np
+        from camera.frame_source import Frame
+
+        rng = np.random.default_rng(11)
+        blue, white = Detector(self.profile, ball_colour="blue"), Detector(self.profile)
+        found, white_found, errs = 0, 0, []
+        for i in range(30):
+            u, v = 330.0 + 2.0 * i, 200.0 + 1.0 * i
+            img = self._blue_scene(rng, (u, v, 14.0))
+            fr = Frame(seq=i, image=img, t_exposure_ns=1_000_000_000 + i * 12_500_000,
+                       t_readout_ns=1_010_000_000 + i * 12_500_000, exposure_us=2000, analogue_gain=8.0)
+            res = blue.detect(fr, lambda _v: 0)
+            if res.ball is not None:
+                found += 1
+                errs.append(max(abs(res.ball[0] - u), abs(res.ball[1] - v)))
+            if white.detect(fr, lambda _v: 0).ball is not None:
+                white_found += 1
+        self.assertGreaterEqual(found, 28)
+        self.assertLess(max(errs), 1.5)
+        self.assertEqual(white_found, 0)                # as bright as the board: no luma detection
+
+    def test_blue_mode_ignores_white_frames_and_warm_wood(self) -> None:
+        import numpy as np
+        from camera.frame_source import Frame
+
+        rng = np.random.default_rng(12)
+        det = Detector(self.profile, ball_colour="blue")
+        for i in range(30):
+            fr = Frame(seq=i, image=self._blue_scene(rng, None), t_exposure_ns=1_000_000_000 + i * 12_500_000,
+                       t_readout_ns=1_010_000_000 + i * 12_500_000, exposure_us=2000, analogue_gain=8.0)
+            self.assertIsNone(det.detect(fr, lambda _v: 0).ball, f"frame {i}")
+        with self.assertRaises(ValueError):
+            Detector(self.profile, ball_colour="green")
+
     def test_dim_scene_without_ball_finds_nothing(self) -> None:
         import numpy as np
         from camera.frame_source import Frame

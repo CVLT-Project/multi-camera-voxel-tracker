@@ -96,7 +96,7 @@ class CameraNode:
             self.save_images_dir.mkdir(parents=True, exist_ok=True)
 
         self.frame_source = frame_source or FrameSource(profile, clock)
-        self.detector = Detector(profile)
+        self.detector = Detector(profile, ball_colour=config.get("debug_ball_colour"))
         self.calibrator = Calibrator(
             marker_map=marker_map,
             profile=profile,

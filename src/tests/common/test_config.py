@@ -181,6 +181,21 @@ class ConfigTest(unittest.TestCase):
         data["debug_observation_max_age_ms"] = 500.0
         self.assertConfigError(data, "control", "debug_observation_max_age_ms")
 
+    def test_debug_ball_colour(self) -> None:  # test branch only, not concept content
+        from common.config import debug_limit_warning
+        data = raw()
+        for k in ("debug_calibration_max_reprojection_px", "debug_pose_check_warn_only",
+                  "debug_observation_max_age_ms", "debug_ball_colour"):
+            data.pop(k, None)
+        off = Config.parse(data, "camera0")
+        self.assertEqual(off.get("debug_ball_colour"), "white")
+        data["debug_ball_colour"] = "blue"
+        on = Config.parse(data, "camera0")
+        self.assertIn("by colour (blue)", debug_limit_warning(on))
+        self.assertEqual(on.setup_items(), off.setup_items())
+        data["debug_ball_colour"] = "red"
+        self.assertConfigError(data, "camera0", "debug_ball_colour")
+
     def test_node_sections(self) -> None:  # D-6
         data = raw()
         data["control"] = {"fusion_period_ms": 5.0}          # shared key in a node section

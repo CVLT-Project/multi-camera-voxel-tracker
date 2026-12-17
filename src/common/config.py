@@ -175,6 +175,7 @@ _SHARED: dict[str, _Key] = {
     "debug_calibration_max_reprojection_px": _Key(_number(0.5, 5.0), None),
     "debug_pose_check_warn_only": _Key(_bool, False),
     "debug_observation_max_age_ms": _Key(_number(25, 200), None),
+    "debug_ball_colour": _Key(_enum("white", "blue"), "white"),
     "log_max_mb": _Key(_int(1, 10_000), 50),
     "monitor_host": _Key(_host_port, None),
     "monitor_image_rate_hz": _Key(_number(0, 5), 5.0),
@@ -188,7 +189,7 @@ _OPERATIONAL = frozenset({"dry_run", "aiming_measurement", "laser_safety_shutdow
                           "monitor_image_size", "store_images", "log_max_mb", "addresses", "ports",
                           "calibration_timeout_s", "calibration_announce_period_ms",
                           "debug_calibration_max_reprojection_px", "debug_pose_check_warn_only",
-                          "debug_observation_max_age_ms"})
+                          "debug_observation_max_age_ms", "debug_ball_colour"})
 # Per-node keys (D-6); kill_switch_gpio only on the galvo node, and required there.
 _NODE_KEYS: dict[str, dict[str, _Key]] = {
     n: {"trace_pin": _Key(_PIN, None)} for n in NODES
@@ -293,6 +294,9 @@ def debug_limit_warning(config: "Config") -> str | None:
                      "stays calibrated; a moved camera gives wrong positions")
     if config.get("debug_calibration_max_reprojection_px") is not None:
         parts.append(_debug_calibration_text(config))
+    if config.get("debug_ball_colour") != "white":
+        parts.append(f"DEBUG: ball detected by colour ({config.get('debug_ball_colour')}), not as the "
+                     f"matte white ball of NF-VLT-17")
     if config.get("debug_observation_max_age_ms") is not None:
         age, skew, horizon = observation_age_limits_ms(config)
         parts.append(f"DEBUG: observations used up to {age:g} ms old (skew {skew:g} ms, prediction "
