@@ -10,7 +10,7 @@ safety state, and converted into a `Target` for the galvo node.
 | File | Contents |
 | --- | --- |
 | `__init__.py` | Package marker and package-level description. |
-| `control_node.py` | `ControlNode` composition root, input draining, per-fusion-slot processing, output/monitor/event recording and the `vlt-control` CLI (including `--sim`). |
+| `control_node.py` | `ControlNode` composition root, input draining, per-fusion-slot processing, output/monitor/event recording, the start-up readiness checklist and diagnostics in its status, and the `vlt-control` CLI (including `--sim`). |
 | `validity_gate.py` | `ValidityGate`, `GateResult` and camera status values; accepts valid calibration and classifies latest camera observations by age, session, setup, sync and calibration validity. |
 | `triangulator.py` | `Triangulator` and `Fix`; motion-compensated multi-camera ray intersection, pair selection and reprojection-residual voting. |
 | `plain_camera.py` | Float-only camera projection/ray implementations for the control hot path, plus wrappers/cache over shared `CameraModel` objects. |

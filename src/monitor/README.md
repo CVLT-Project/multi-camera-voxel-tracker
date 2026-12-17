@@ -14,7 +14,8 @@ does not feed decisions back into the real-time control path.
 | `plausibility.py` | `PlausibilityChecker` and `Incident`; notify-only checks across node messages for timing budgets, clock alignment, frame/target/status rates, track plausibility and message loss. |
 | `chain.py` | `LaptopChain` recomputes camera/control/galvo stage statistics and run windows from the mirrored stream on the laptop. |
 | `overlay.py` | `FusedOverlay` projects fused 3D ball/aim/spot state into a camera image; `project` performs calibration-based projection and slot/frame matching. |
-| `dashboard/index.html` | Self-contained HTML/CSS/JavaScript dashboard: live camera tiles, control/galvo state, node health, incidents/events and chain statistics. Served as package data by `pyproject.toml`. |
+| `diagnosis.py` | `diagnose` turns the control node's readiness checklist and its view of cameras and galvo, next to what the laptop hears itself, into start-up hints (addresses, ports, firewall, sync, calibration, latch). |
+| `dashboard/index.html` | Self-contained HTML/CSS/JavaScript dashboard: live camera tiles, control/galvo state, start-up diagnostics, node health, incidents/events and chain statistics. Served as package data by `pyproject.toml`. |
 
 ## Receive-to-dashboard hierarchy
 
@@ -30,6 +31,8 @@ flowchart TD
     Check --> View
     Chain --> View
     Overlay --> View
+    State --> Diag[diagnose]
+    Diag --> View
     View --> HTTP[HTTP handler: dashboard or JSON events]
     HTTP --> HTML[dashboard/index.html]
 ```
