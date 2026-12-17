@@ -103,6 +103,17 @@ class ModeMachine:
         self._relaunch = False                    # next scan attempt waits for the laser to be off
         self._t_first: Ns | None = None
         self.events: list[dict[str, Any]] = []
+        # The conditions of the last step, exactly as step() evaluated them (diagnostics only, read by
+        # ControlNode.readiness(); nothing here acts on them).
+        self.checks: dict[str, Any] = {}
+
+    @property
+    def max_attempts(self) -> int:
+        return self._max_attempts
+
+    @property
+    def dry(self) -> bool:
+        return self._dry
 
     # -- events -------------------------------------------------------------------------------
     def _event(self, name: str, reason: str | None = None, **details: Any) -> None:
@@ -239,6 +250,14 @@ class ModeMachine:
             self._last_off_reason = f.galvo.laser_off_reason
         if f.galvo_new_session:
             self._galvo_session_seen = True
+        self.checks = {
+            "setup_valid": f.setup_valid, "present": present, "seeing": seeing,
+            "seeing_ms": None if self._seeing_since is None else (f.mono - self._seeing_since) / 1e6,
+            "holdoff_ms": self._holdoff_ns / 1e6,
+            "galvo_fresh": f.galvo is not None, "galvo_synced": galvo_ok, "kill": kill,
+            "galvo_knows_us": galvo_knows_us, "galvo_cal_valid": f.galvo_cal_valid,
+            "scan_failures": self.scan_failures, "relaunch": self._relaunch,
+        }
         return self._decision(f, seeing, kill)
 
     def _failed(self, what: str, reason: str | None) -> None:

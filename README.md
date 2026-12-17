@@ -92,6 +92,23 @@ Try a fault:
 
 The monitor writes one session file per run into `monitor_sessions/` (no images).
 
+**When the system does not start**, open the dashboard's **Diagnostics** tab (the red chip
+"→ READY blocked: …" in the top bar leads there). It shows:
+
+- the control node's start-up checklist: every condition its mode machine checks, which ones block
+  the next mode, and how long it has been in the current mode
+- hints that compare what the control node receives with what the laptop hears from each node.
+  For example, a camera that the laptop hears but the control node does not points to addresses,
+  ports or a firewall.
+- per camera: the observations and calibration as the control node sees them, including the reason a
+  calibration was refused
+- the galvo status at the control node, the galvo calibration and scan, and the reject counters per
+  link
+- the control node's addresses and ports, and a timeline of its mode changes and blockers
+
+The control node also logs every change of its blockers as a `readiness` event, at most once a
+second.
+
 ## The programs
 
 | Program | Start | Runs where |

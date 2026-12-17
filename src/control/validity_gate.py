@@ -46,19 +46,32 @@ class ValidityGate:
         self.calibrations: dict[int, CameraCalibration] = {}      # validated, per camera
         self._latest: dict[int, Observation] = {}
         self.refused_calibrations = 0
+        self.refusals: dict[int, dict] = {}       # camera → reason and count of its last refused calibration
+
+    def refusal_reason(self, cal: CameraCalibration) -> str | None:
+        """Why accept_calibration() refuses `cal`, None when it accepts it (diagnostics, F-VLT-40)."""
+        obs = self._latest.get(cal.camera_id)
+        if cal.setup_revision != self._setup:
+            return "setup_mismatch"
+        if cal.calibration_id != SetupIdentity.calibration_id(cal):
+            return "calibration_id_mismatch"
+        if not cal.reprojection_error_px <= self._max_reproj:
+            return f"reprojection {cal.reprojection_error_px:.2f} px > {self._max_reproj:.2f} px"
+        if obs is not None and obs.session_id != cal.session_id:
+            return "session_mismatch"
+        return None
 
     def accept_calibration(self, cal: CameraCalibration) -> bool:
         """Validate a CameraCalibration; on success it replaces the camera's previous one."""
-        obs = self._latest.get(cal.camera_id)
-        ok = (cal.setup_revision == self._setup
-              and cal.calibration_id == SetupIdentity.calibration_id(cal)
-              and cal.reprojection_error_px <= self._max_reproj
-              and (obs is None or obs.session_id == cal.session_id))
-        if ok:
+        reason = self.refusal_reason(cal)
+        if reason is None:
             self.calibrations[cal.camera_id] = cal
-        else:
-            self.refused_calibrations += 1
-        return ok
+            self.refusals.pop(cal.camera_id, None)
+            return True
+        self.refused_calibrations += 1
+        prev = self.refusals.get(cal.camera_id, {})
+        self.refusals[cal.camera_id] = {"reason": reason, "count": prev.get("count", 0) + 1}
+        return False
 
     def offer(self, obs: Observation) -> None:
         """Keep the newest drained Observation of its camera (the link already checked order)."""

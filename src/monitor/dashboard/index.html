@@ -110,6 +110,32 @@
   .evcols > div + div { border-left: 1px solid var(--line); }
   .evcols h4 { margin: 6px 12px 0; font-size: 11px; color: var(--faint); font-weight: 600; }
   .nodestate .kvs { font-family: var(--mono); font-size: 12px; color: var(--dim); margin-top: 4px; }
+
+  /* diagnostics */
+  #blocking { cursor: pointer; padding: 3px 9px; border-radius: 12px; background: #3a1f1f; border: 1px solid #6b2a28;
+    color: #ffb3b1; display: none; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #diag-grid { display: grid; grid-template-columns: minmax(520px, 1fr) minmax(640px, 1.3fr); gap: 16px; align-items: start; }
+  #diag-grid .col { display: flex; flex-direction: column; gap: 16px; }
+  .checklist { padding: 4px 0; }
+  .checklist .row { display: grid; grid-template-columns: 28px 210px 1fr; gap: 8px; padding: 5px 12px; align-items: baseline; }
+  .checklist .row.blocked { background: rgba(240,82,79,.10); }
+  .checklist .row.na { color: var(--faint); }
+  .st { font-weight: 700; text-align: center; }
+  .st.ok { color: var(--ok); } .st.blocked { color: var(--bad); } .st.warn { color: var(--warn); }
+  .st.running { color: var(--info); } .st.na { color: var(--faint); }
+  .diaghead { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; }
+  .hints { margin: 0; padding: 6px 0; list-style: none; }
+  .hints li { padding: 6px 12px 6px 30px; position: relative; }
+  .hints li::before { position: absolute; left: 12px; font-weight: 700; }
+  .hints li.bad::before { content: "✘"; color: var(--bad); }
+  .hints li.warn::before { content: "!"; color: var(--warn); }
+  .hints li.info::before { content: "i"; color: var(--info); }
+  .hints li .node { color: var(--dim); font-family: var(--mono); font-size: 11px; margin-right: 6px; }
+  .kvgrid { padding: 10px 12px; display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 5px 14px; }
+  .kvgrid .k { color: var(--dim); }
+  #diagcams td, #diagcams th { padding: 5px 8px; }
+  #diagcams td { text-align: left; }
+  .timeline li { grid-template-columns: 110px 130px 1fr; }
 </style></head>
 <body>
 
@@ -117,6 +143,7 @@
   <div class="group">
     <span class="mode" id="mode">—</span>
     <span class="kv" id="notarmed"></span>
+    <span id="blocking" title="what keeps the control node from its next mode — click for details"></span>
     <span class="kv"><span class="k">latch</span><span id="latch" class="dim">—</span></span>
     <span class="kv"><span class="k">kill switch</span><span id="kill" class="dim">—</span></span>
   </div>
@@ -131,6 +158,7 @@
 
 <nav id="tabs">
   <button data-tab="live" class="active">Live</button>
+  <button data-tab="diag">Diagnostics<span class="cnt" id="diagcnt">0</span></button>
   <button data-tab="health">Health</button>
   <button data-tab="incidents">Incidents &amp; events<span class="cnt" id="inccnt">0</span></button>
   <button data-tab="chain">Chain statistics</button>
@@ -171,6 +199,31 @@
         <div><h4>INCIDENTS</h4><ul class="evlist" id="tickinc"></ul></div>
         <div><h4>EVENTS AND DIAGNOSTICS</h4><ul class="evlist" id="tickev"></ul></div>
       </div></div>
+  </section>
+
+  <section class="tab" id="tab-diag">
+    <div id="diag-grid">
+      <div class="col">
+        <div class="box"><h3>Start-up checklist <span class="dim" style="text-transform:none;letter-spacing:0">the control node's own conditions, as its mode machine checked them</span></h3>
+          <div class="diaghead" id="diaghead"></div>
+          <div class="checklist" id="checklist"></div></div>
+        <div class="box"><h3>Hints <span class="dim" style="text-transform:none;letter-spacing:0">control node's view next to what the laptop hears</span></h3>
+          <ul class="hints" id="hints"></ul></div>
+        <div class="box"><h3>Control node timeline <span class="dim" style="text-transform:none;letter-spacing:0">mode changes, blockers, faults · newest first</span></h3>
+          <ul class="evlist timeline" id="timeline"></ul></div>
+      </div>
+      <div class="col">
+        <div class="box"><h3>Cameras <span class="dim" style="text-transform:none;letter-spacing:0">as the laptop hears them · as the control node sees them</span></h3>
+          <table id="diagcams"><thead><tr><th>camera</th><th>laptop</th><th>calibrated</th><th>gate at control</th>
+            <th>observation</th><th>calibration at control</th><th>clock</th><th>ball · spot</th></tr></thead><tbody></tbody></table></div>
+        <div class="box"><h3>Galvo node <span class="dim" style="text-transform:none;letter-spacing:0">GalvoStatus at the control node · own status at the laptop</span></h3>
+          <div class="kvgrid" id="diaggalvo"></div></div>
+        <div class="box"><h3>Galvo calibration</h3><div class="kvgrid" id="diaggcal"></div></div>
+        <div class="box"><h3>Links at the control node <span class="dim" style="text-transform:none;letter-spacing:0">since control start</span></h3>
+          <div class="kvgrid" id="diaglinks"></div></div>
+        <div class="box"><h3>Control node configuration</h3><div class="kvgrid" id="diagcfg"></div></div>
+      </div>
+    </div>
   </section>
 
   <section class="tab" id="tab-health">
@@ -438,7 +491,120 @@ function render() {
   }).join("");
   const rej = Object.entries(view.rejected);
   $("#rejected").textContent = rej.length ? " · monitor input rejected: " + rej.map(([k, x]) => `${k} ${x}`).join(", ") : "";
+  renderDiag();
 }
+
+/* ---------- diagnostics: why the system does not start ---------- */
+const ICON = { ok: "✔", blocked: "✘", warn: "!", running: "…", na: "–" };
+const LABEL = { setup_valid: "setup valid", cameras_present: "≥ 2 cameras usable", galvo_status: "galvo status fresh",
+  galvo_synced: "galvo clock synced", kill_switch_released: "kill switch released",
+  galvo_applied_our_target: "galvo applied our target", galvo_calibration: "galvo calibration",
+  scan_attempts_left: "scan attempts left", not_latched: "safe state not latched", ball_seen: "ball seen (≥ 2 cameras)",
+  galvo_scan: "galvo scan", arming_check: "arming check" };
+const yn = (b, good = true) => b === undefined || b === null ? '<span class="dim">—</span>'
+  : (b === good) ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>';
+const kv = pairs => pairs.map(([k, v]) => `<span class="k">${esc(k)}</span><span class="num">${v}</span>`).join("");
+const shortId = x => x ? esc(String(x).slice(0, 8)) : "—";
+
+function renderDiag() {
+  const N = view.nodes, ctl = N.control, cs = ctl.latest.status || {}, r = cs.readiness;
+  const cfg = (ctl.latest.health || {}).config || {};
+  const hints = view.diagnosis || [];
+  const bad = hints.filter(h => h.severity === "bad").length;
+  $("#diagcnt").textContent = bad; $("#diagcnt").style.display = bad ? "" : "none";
+
+  // top bar chip
+  const chip = $("#blocking");
+  if (ctl.seen && r && r.blocking && r.blocking.length) {
+    chip.style.display = "inline-block";
+    chip.textContent = `→ ${r.next ?? "?"} blocked: ` + r.blocking.map(k => LABEL[k] || k).join(", ");
+  } else chip.style.display = "none";
+
+  // checklist
+  if (!ctl.seen || !r) {
+    $("#diaghead").innerHTML = `<span class="dim">${ctl.seen ? "the control node sends no readiness (older software?)" : "no data from the control node"}</span>`;
+    $("#checklist").innerHTML = "";
+  } else {
+    $("#diaghead").innerHTML = `<span class="mode">${esc(r.mode)}</span><span class="dim">for</span><span class="num">${f(r.mode_for_s, 1)} s</span>` +
+      (r.next ? `<span class="dim">next:</span><b>${esc(r.next)}</b>` : `<span class="ok">running</span>`) +
+      (r.blocking.length ? `<span class="bad">blocked by ${r.blocking.length}</span>` : r.next ? `<span class="ok">nothing blocks</span>` : "") +
+      (ctl.stale ? `<span class="warn">stale — last values</span>` : "");
+    $("#checklist").innerHTML = r.items.map(i => `<div class="row ${i.state}"><span class="st ${i.state}">${ICON[i.state] || "?"}</span>
+      <span>${esc(LABEL[i.key] || i.key)}</span><span class="${i.state === "na" ? "" : "dim"}">${esc(i.detail)}</span></div>`).join("");
+  }
+  $("#hints").innerHTML = hints.map(h => `<li class="${h.severity}"><span class="node">${esc(h.node)}</span>${esc(h.text)}</li>`).join("")
+    || '<li class="dim" style="padding-left:12px">nothing to report</li>';
+
+  // timeline (control events, newest first)
+  const evs = (view.control_timeline || []).slice(0, 40);
+  $("#timeline").innerHTML = evs.map(e => {
+    const d = e.details || {};
+    let extra = "";
+    if (e.name === "mode_change") extra = `${esc(d.from)} → ${esc(d.to)}`;
+    else if (e.name === "readiness") extra = `${esc(d.mode)} → ${esc(d.next ?? "")}: ` + (e.reason === "none" ? '<span class="ok">nothing blocks</span>'
+      : Object.entries(d.detail || {}).map(([k, x]) => `<span class="bad">${esc(LABEL[k] || k)}</span> ${esc(x)}`).join(" · "));
+    else extra = esc(e.reason ?? "") + (Object.keys(d).length ? ` <span class="dim">${esc(JSON.stringify(d))}</span>` : "");
+    return `<li><span>${tod(e.t_ns)}</span><span>${esc(e.name)}</span><span>${extra}</span></li>`;
+  }).join("") || '<li class="dim"><span>no control events yet</span></li>';
+
+  // cameras
+  const camst = cs.camera_status || {};
+  $("#diagcams tbody").innerHTML = [0, 1, 2].map(i => {
+    const n = "camera" + i, v = N[n], s = v.latest.status || {}, c = camst[String(i)] || {};
+    const o = c.observation, cal = c.calibration || {};
+    const laptop = !v.seen ? '<span class="bad">not heard</span>' : v.stale ? `<span class="warn">silent ${f(v.age_s, 1)} s</span>` : '<span class="ok">hears</span>';
+    const gate = !ctl.seen ? '<span class="dim">—</span>' : c.state === "usable" ? '<span class="ok">usable</span>'
+      : `<span class="bad">${esc(c.reason ?? c.state ?? "—")}</span>`;
+    const obs = !o ? '<span class="dim">none received</span>'
+      : `#${o.frame_seq} · rx ${f(o.rx_age_ms, 0)} ms · exp ${f(o.exposure_age_ms, 0)} ms · ${shortId(o.session)}` +
+        (o.setup_match === false ? ' · <span class="bad">setup ≠</span>' : "") + (o.calibration_valid === false ? ' · <span class="bad">cal invalid</span>' : "");
+    const calc = cal.known ? `<span class="ok">${shortId(cal.id)}</span> ${f(cal.reprojection_px, 2)} px` + (o && o.calibration_matches === false ? ' · <span class="bad">≠ obs</span>' : "")
+      : cal.refused ? `<span class="bad">refused: ${esc(cal.refused.reason)} (${cal.refused.count}×)</span>`
+      : cal.rx_age_ms == null ? '<span class="bad">none received</span>' : '<span class="warn">received, not held</span>';
+    const clock = o ? (o.synced ? '<span class="ok">synced</span>' : '<span class="bad">not synced</span>') : s.synced === undefined ? "—" : s.synced ? "synced (laptop)" : '<span class="bad">not synced</span>';
+    const bs = o ? `${o.ball ? '<span class="ok">●</span>' : '<span class="dim">○</span>'} ${o.spot ? '<span class="ok">+</span>' : '<span class="dim">+</span>'}` : "—";
+    return `<tr><td>${n}</td><td>${laptop}</td><td>${yn(s.calibrated)} ${s.pose_ok === false ? '<span class="bad">pose ✗</span>' : ""}</td>
+      <td>${gate}</td><td class="num">${obs}</td><td class="num">${calc}</td><td>${clock}</td><td>${bs}</td></tr>`;
+  }).join("");
+
+  // galvo
+  const g = cs.galvo, gs = N.galvo.latest.status || {};
+  $("#diaggalvo").innerHTML = !ctl.seen ? '<span class="dim">no control node</span>' : kv([
+    ["at control", g ? `<span class="${g.age_ms > L().galvo_age_ms ? "bad" : "ok"}">age ${f(g.age_ms, 0)} ms</span>` : '<span class="bad">no GalvoStatus received</span>'],
+    ["laptop hears galvo", N.galvo.seen ? (N.galvo.stale ? '<span class="warn">silent</span>' : '<span class="ok">yes</span>') : '<span class="bad">no</span>'],
+    ["synced", g ? yn(g.synced) : "—"], ["kill switch", g ? (g.kill_switch_pressed ? '<span class="bad">pressed</span>' : '<span class="ok">released</span>') : "—"],
+    ["applied target", g ? (g.applied_target_seq ?? "none") : "—"], ["applied ours", g ? yn(g.applied_ours) : "—"],
+    ["session", g ? shortId(g.session) : "—"], ["setup", g ? (g.setup_match ? '<span class="ok">same</span>' : '<span class="bad">differs</span>') : "—"],
+    ["laser", g ? (g.laser_on ? '<span class="warn">on</span>' : "off") : "—"], ["off reason", esc(g ? g.laser_off_reason ?? "—" : "—")],
+    ["statuses received", g ? g.received : "—"], ["galvo sessions seen", g ? g.sessions : "—"],
+    ["target age (galvo)", f(gs.target_age_ms, 1) + " ms"], ["blocked epoch (galvo)", gs.blocked_epoch ?? "—"],
+  ]);
+  const gc = cs.galvo_calibration;
+  $("#diaggcal").innerHTML = !gc ? '<span class="dim">—</span>' : kv([
+    ["model", gc.loaded ? '<span class="ok">loaded</span>' : '<span class="warn">none</span>'], ["file", esc(gc.file ?? "—")],
+    ["scan phase", esc(gc.phase)], ["spot measurements", gc.points],
+    ["failed scans", `${gc.scan_failures} / ${gc.max_attempts}`], ["problem", gc.problem ? `<span class="bad">${esc(gc.problem)}</span>` : "—"],
+  ]);
+  const ln = cs.links;
+  const rj = o => { const e = Object.entries((o || {}).rejected || {}); return e.length ? `<span class="warn">${e.map(([k, x]) => esc(k) + " " + x).join(", ")}</span>` : "0"; };
+  $("#diaglinks").innerHTML = !ln ? '<span class="dim">—</span>' : kv([
+    ["observations rejected", rj(ln.observation)], ["calibrations rejected", rj(ln.calibration)],
+    ["calibrations refused", ln.calibrations_refused ? `<span class="warn">${ln.calibrations_refused}</span>` : 0],
+    ["galvo statuses rejected", rj(ln.galvo_status)], ["galvo statuses received", ln.galvo_status_received],
+    ["targets sent", ln.targets_sent], ["target send drops", ln.target_send_drops ? `<span class="bad">${ln.target_send_drops}</span>` : 0],
+    ["monitor input rejected", Object.entries(view.rejected).map(([k, x]) => esc(k) + " " + x).join(", ") || 0],
+  ]);
+  const a = cfg.addresses || {}, p = cfg.ports || {};
+  $("#diagcfg").innerHTML = !cfg.addresses ? '<span class="dim">arrives with the control node\'s health (1 Hz)</span>' : kv([
+    ...Object.entries(a).map(([k, x]) => [k, esc(x)]), ...Object.entries(p).map(([k, x]) => ["port " + k, x]),
+    ["monitor host", esc(Array.isArray(cfg.monitor_host) ? cfg.monitor_host.join(":") : cfg.monitor_host)],
+    ["dry run", esc(cfg.dry_run)], ["aiming measurement", cfg.aiming_measurement ? "yes" : "no"],
+    ["record session", cfg.record_session ? "yes" : "no"], ["fusion period", cfg.fusion_period_ms + " ms"],
+    ["galvo calibration file", esc(cfg.galvo_calibration_file ?? "—")], ["setup revision", shortId(cfg.setup_revision)],
+    ["session", shortId(cfg.session_id)],
+  ]);
+}
+const L = () => view.limits;
 
 /* ---------- chain statistics (F-VLT-39, D-66) ---------- */
 let chainWindow = "1s";
@@ -498,6 +664,7 @@ $("#badges").onclick = e => {
   if (row) { row.classList.add("flash"); setTimeout(() => row.classList.remove("flash"), 1300); }
 };
 $("#fnode").onchange = $("#fcheck").onchange = render;
+$("#blocking").onclick = () => document.querySelector('#tabs button[data-tab="diag"]').click();
 </script>
 </body>
 </html>
