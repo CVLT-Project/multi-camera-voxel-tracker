@@ -43,6 +43,8 @@ What went wrong was not the distance from the nominal positions but what the cam
 
    All three aim at the cube centre (200, 200, 200). Every panel is seen by two cameras at ≈ 50°; the lines of sight are ≥ 57° apart; the whole cube lies in every image with ≥ 10 px margin [estimated: pinhole model with the fitted focal length of 1300 px, angles to the panel centres].
 
+   ![Top view of the example layout, the same-height version and the cameras as tested](images/ADR-VLT-032-camera-layout-top-view.png)
+
    **With all three cameras at one height** (1250 mm): A (−1100, 200, 1250), B (200, −1100, 1250), C (−1600, −1600, 1250) gives ≥ 44° on every panel for two cameras, with A and C 42° apart. Either version meets P3 and P4.
 
    **Why the angles work:** at 1–2 m from a 400 mm cube, a camera looks at the floor centre and at a wall centre in directions about 10° apart, so one camera can meet two perpendicular panels at ≈ 50° each. (Seen from far away, one line of sight could meet two perpendicular panels at no more than 45° each.)
